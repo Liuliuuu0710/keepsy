@@ -16,6 +16,9 @@ type Item = {
   glyph: string;
   savedAt: string;
   read?: boolean;
+  content?: string;
+  imageUrl?: string | null;
+  aiProcessed?: boolean;
 };
 
 const seedItems: Item[] = [
@@ -67,14 +70,19 @@ export default function Home() {
     { text: "早上好。把今天遇到的好内容发给我，我会替你读、分类和收好。" },
   ]);
   const [ready, setReady] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [setup, setSetup] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    const stored = localStorage.getItem("shiji-items");
-    if (stored) { try { setItems(JSON.parse(stored)); } catch {} }
-    setReady(true);
+    fetch("/api/items").then(r => r.ok ? r.json() : Promise.reject()).then(data => {
+      const cloudItems = (data.items as (Item & { createdAt?: string })[]).map(item => {
+        const spec = categoryMap[item.category] || categoryMap.生活;
+        return { ...item, accent: spec.accent, glyph: spec.glyph, savedAt: item.createdAt ? new Date(item.createdAt).toLocaleDateString("zh-TW", { month: "short", day: "numeric" }) : "云端" };
+      });
+      setItems(cloudItems);
+    }).catch(() => setMessages(m => [...m, { text: "云端暂时没有回应，我仍保留了示范内容。" }])).finally(() => setReady(true));
   }, []);
-  useEffect(() => { if (ready) localStorage.setItem("shiji-items", JSON.stringify(items)); }, [items, ready]);
   useEffect(() => endRef.current?.scrollIntoView({ behavior: "smooth" }), [messages]);
 
   const categories = useMemo(() => ["全部", ...Array.from(new Set(items.map(i => i.category)))], [items]);
@@ -83,7 +91,7 @@ export default function Home() {
     return (category === "全部" || item.category === category) && text.includes(query.toLowerCase());
   }), [items, query, category]);
 
-  function send(e: FormEvent) {
+  async function send(e: FormEvent) {
     e.preventDefault();
     const value = input.trim();
     if (!value) return;
@@ -93,21 +101,24 @@ export default function Home() {
     const urlMatch = value.match(/https?:\/\/\S+/);
     const moveMatch = value.match(/(?:分到|归到|放到)\s*[「“]?([^→>」”下\s]+)[」”]?\s*(?:下|→|>)?\s*(?:的)?\s*[「“]?([^」”\s]+)?/);
     if (urlMatch) {
-      const domain = getDomain(urlMatch[0]);
-      const cat = classify(value + domain);
-      const spec = categoryMap[cat];
-      const titleHint = value.replace(urlMatch[0], "").replace(/收藏|帮我|这个|一下/g, "").trim();
-      const item: Item = {
-        id: Date.now(), title: titleHint || `来自 ${domain} 的新收藏`, source: inferSource(domain), domain,
-        category: cat, subcategory: spec.sub, summary: "内容已进入解析队列。你可以继续告诉我为什么收藏它，或指定新的分类。",
-        readTime: 5, url: urlMatch[0], accent: spec.accent, glyph: spec.glyph, savedAt: "刚刚",
-      };
-      setItems(old => [item, ...old]);
-      window.setTimeout(() => setMessages(m => [...m, { text: `收好了 ✓\n${cat} → ${spec.sub}\n我已保存链接并建立可搜索摘要。要换分类，直接告诉我就好。` }]), 450);
+      setSaving(true);
+      setMessages(m => [...m, { text: "正在阅读网页、生成摘要并同步到云端…" }]);
+      try {
+        const note = value.replace(urlMatch[0], "").replace(/收藏|帮我|这个|一下/g, "").trim();
+        const response = await fetch("/api/items", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url: urlMatch[0], note }) });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "收藏失败");
+        const spec = categoryMap[data.item.category] || categoryMap.生活;
+        const item = { ...data.item, accent: spec.accent, glyph: spec.glyph, savedAt: "刚刚" } as Item;
+        setItems(old => data.duplicate ? old : [item, ...old]);
+        setMessages(m => [...m, { text: `${data.duplicate ? "这条已经收藏过了" : "收好了"} ✓\n${item.category} → ${item.subcategory}\n${item.aiProcessed ? "AI 已完成摘要与分类。" : "已抽取正文并同步云端；AI 密钥配置后会自动智能分类。"}` }]);
+      } catch (error) { setMessages(m => [...m, { text: `没有收成功：${error instanceof Error ? error.message : "请稍后再试"}` }]); }
+      finally { setSaving(false); }
     } else if (moveMatch && items.length) {
       const big = moveMatch[1] || "生活";
       const small = moveMatch[2] || "自定义";
       setItems(old => old.map((it, index) => index === 0 ? { ...it, category: big, subcategory: small } : it));
+      fetch("/api/items", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: items[0].id, category: big, subcategory: small }) });
       window.setTimeout(() => setMessages(m => [...m, { text: `已调整 ✓\n最近一条收藏现在属于「${big} → ${small}」。` }]), 350);
     } else {
       setQuery(value.replace(/给我看看|找一下|我想看|的内容|最近/g, "").trim());
@@ -125,7 +136,8 @@ export default function Home() {
           <button className={tab === "library" ? "active" : ""} onClick={() => setTab("library")}><span>▦</span> 内容库</button>
         </nav>
         <div className="side-section"><p>分类</p>{categories.slice(1).map(cat => <button key={cat} onClick={() => { setCategory(cat); setTab("library"); }}><i className={`dot ${categoryMap[cat]?.accent || "coral"}`} />{cat}<em>{items.filter(i => i.category === cat).length}</em></button>)}</div>
-        <div className="weekly"><span>本周回顾</span><strong>12</strong><p>条灵感被你收进来了</p><div><i /></div></div>
+        <button className="iphone-entry" onClick={() => setSetup(true)}><span>⌁</span><p>添加到 iPhone 分享<small>用快捷指令一键收藏</small></p><b>→</b></button>
+        <div className="weekly"><span>本周回顾</span><strong>{items.length}</strong><p>条灵感已同步到云端</p><div><i /></div></div>
         <div className="profile"><span>Y</span><p>我的拾集<small>仅自己可见</small></p><button>•••</button></div>
       </aside>
 
@@ -140,7 +152,7 @@ export default function Home() {
               <div className="smart-card"><div className="smart-head"><span>✦</span><p>今日拾集<small>已经替你整理好了</small></p><b>{items.length}</b></div><div className="mini-grid">{items.slice(0, 3).map(item => <button key={item.id} onClick={() => setSelected(item)}><i className={item.accent}>{item.glyph}</i><span>{item.title}<small>{item.category} · {item.readTime} 分钟</small></span></button>)}</div><button className="see-all" onClick={() => setTab("library")}>查看全部收藏 <span>→</span></button></div>
               <div ref={endRef} />
             </div>
-            <form className="composer" onSubmit={send}><button type="button" aria-label="添加">＋</button><input value={input} onChange={e => setInput(e.target.value)} placeholder="粘贴链接，或告诉我你想找什么…" /><button className="send" aria-label="发送">↑</button><p>试试：“把它分到工作下的灵感库”</p></form>
+            <form className="composer" onSubmit={send}><button type="button" aria-label="添加" onClick={() => setSetup(true)}>＋</button><input disabled={saving} value={input} onChange={e => setInput(e.target.value)} placeholder={saving ? "正在整理这条内容…" : "粘贴链接，或告诉我你想找什么…"} /><button className="send" disabled={saving} aria-label="发送">{saving ? "·" : "↑"}</button><p>{ready ? "云端已连接 · 试试：“把它分到工作下的灵感库”" : "正在连接你的私人资料库…"}</p></form>
           </div>
         ) : (
           <div className="library-view">
@@ -154,7 +166,8 @@ export default function Home() {
 
       <nav className="bottom-nav"><button className={tab === "inbox" ? "active" : ""} onClick={() => setTab("inbox")}><span>⌁</span>收件箱</button><button className="quick-add" onClick={() => setTab("inbox")}>＋</button><button className={tab === "library" ? "active" : ""} onClick={() => setTab("library")}><span>▦</span>内容库</button></nav>
 
-      {selected && <div className="modal-backdrop" onClick={() => setSelected(null)}><article className="reader" onClick={e => e.stopPropagation()}><button className="close" onClick={() => setSelected(null)}>×</button><div className={`reader-hero ${selected.accent}`}><span>{selected.source}</span><b>{selected.glyph}</b></div><div className="reader-body"><div className="tags"><span>{selected.category}</span><span>{selected.subcategory}</span></div><h1>{selected.title}</h1><p className="lead">{selected.summary}</p><hr /><h3>拾集摘要</h3><p>这条内容已经保存到你的私人资料库。系统会保留来源、分类和你的阅读状态，让你以后只凭一个模糊念头也能重新找到它。</p><blockquote>真正有价值的收藏，不是存下来的那一刻，而是它再次出现在需要它的时候。</blockquote><div className="reader-actions"><button onClick={() => setItems(old => old.map(i => i.id === selected.id ? { ...i, read: true } : i))}>✓ 标为已读</button><a href={selected.url} target="_blank" rel="noreferrer">查看原文 ↗</a></div></div></article></div>}
+      {selected && <div className="modal-backdrop" onClick={() => setSelected(null)}><article className="reader" onClick={e => e.stopPropagation()}><button className="close" onClick={() => setSelected(null)}>×</button><div className={`reader-hero ${selected.accent}`} style={selected.imageUrl ? { backgroundImage: `linear-gradient(rgba(20,20,15,.1),rgba(20,20,15,.22)),url(${selected.imageUrl})`, backgroundSize: "cover", backgroundPosition: "center" } : undefined}><span>{selected.source}</span><b>{selected.imageUrl ? "" : selected.glyph}</b></div><div className="reader-body"><div className="tags"><span>{selected.category}</span><span>{selected.subcategory}</span>{selected.aiProcessed && <span>AI 整理</span>}</div><h1>{selected.title}</h1><p className="lead">{selected.summary}</p><hr /><h3>正文预览</h3><p>{selected.content?.slice(0, 1600) || "这个平台暂时不允许自动读取完整正文，但链接、标题与分类已经安全保存。"}</p><blockquote>真正有价值的收藏，不是存下来的那一刻，而是它再次出现在需要它的时候。</blockquote><div className="reader-actions"><button onClick={() => { setItems(old => old.map(i => i.id === selected.id ? { ...i, read: true } : i)); fetch("/api/items", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: selected.id, read: true }) }); }}>✓ 标为已读</button><a href={selected.url} target="_blank" rel="noreferrer">查看原文 ↗</a></div></div></article></div>}
+      {setup && <div className="modal-backdrop" onClick={() => setSetup(false)}><article className="setup-card" onClick={e => e.stopPropagation()}><button className="close" onClick={() => setSetup(false)}>×</button><span className="setup-icon">⌁</span><p className="eyebrow">IPHONE QUICK SAVE</p><h2>从任何 App，一键收进拾集</h2><ol><li><b>1</b><span>打开 iPhone「快捷指令」，新建快捷指令。</span></li><li><b>2</b><span>打开“在共享表单中显示”，接收类型选择“URL”。</span></li><li><b>3</b><span>加入“打开 URL”，填写下方地址，并把链接末尾接上“快捷指令输入”。</span></li><li><b>4</b><span>命名为“收藏到拾集”。以后在小红书、Safari 等 App 点分享即可。</span></li></ol><code>{typeof window !== "undefined" ? `${window.location.origin}/save?url=` : "/save?url="}</code><button className="primary" onClick={() => navigator.clipboard?.writeText(`${window.location.origin}/save?url=`)}>复制快捷入口</button><small>第一次使用会要求登录；之后收藏会直接同步到你的私人资料库。</small></article></div>}
     </main>
   );
 }
