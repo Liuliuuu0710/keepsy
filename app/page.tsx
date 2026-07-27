@@ -109,6 +109,27 @@ export default function Home() {
     return (category === "全部" || item.category === category) && text.includes(query.toLowerCase());
   }), [items, query, category]);
 
+  async function renameSubcategory(item: Item) {
+    const next = window.prompt(`修改「${item.category}」下的小类名称`, item.subcategory)?.trim();
+    if (!next || next === item.subcategory) return;
+    if (next.length > 40) {
+      window.alert("小类名称最多 40 个字。");
+      return;
+    }
+    const response = await fetch("/api/items", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: item.id, subcategory: next }),
+    });
+    const data = await response.json();
+    if (!response.ok) {
+      window.alert(data.error || "修改失败，请稍后再试。");
+      return;
+    }
+    setItems(old => old.map(saved => saved.id === item.id ? { ...saved, subcategory: next } : saved));
+    setSelected(current => current?.id === item.id ? { ...current, subcategory: next } : current);
+  }
+
   async function send(e: FormEvent) {
     e.preventDefault();
     const value = input.trim();
@@ -176,7 +197,7 @@ export default function Home() {
           <div className="library-view">
             <div className="library-intro"><div><span className="eyebrow">YOUR COLLECTION</span><h1>值得留下的，<br />都在这里。</h1></div><p>不必记住标题。搜一个模糊的念头，<br />我会帮你把它找回来。</p></div>
             <div className="filters"><label>⌕<input value={query} onChange={e => setQuery(e.target.value)} placeholder="搜索标题、想法或分类…" /></label><div>{categories.map(cat => <button key={cat} onClick={() => setCategory(cat)} className={category === cat ? "active" : ""}>{cat}</button>)}</div></div>
-            <div className="card-grid">{filtered.map(item => <article key={item.id} className="content-card" onClick={() => setSelected(item)}><div className={`visual ${item.accent} ${item.imageUrl ? "has-image" : ""}`} style={item.imageUrl ? { backgroundImage: `linear-gradient(rgba(20,20,15,.05),rgba(20,20,15,.24)),url(${item.imageUrl})`, backgroundSize: "cover", backgroundPosition: "center" } : undefined}><span className="source-chip">{item.source}</span><b>{item.imageUrl ? "" : item.glyph}</b><small>{item.domain}</small></div><div className="card-copy"><div className="tags"><span>{item.category}</span><span>{item.subcategory}</span></div><h2>{item.title}</h2><p>{item.summary || item.content?.slice(0, 170)}</p><footer><span>{item.savedAt}</span><span>点开站内阅读 →</span></footer></div></article>)}</div>
+            <div className="card-grid">{filtered.map(item => <article key={item.id} className="content-card" onClick={() => setSelected(item)}><div className={`visual ${item.accent} ${item.imageUrl ? "has-image" : ""}`} style={item.imageUrl ? { backgroundImage: `linear-gradient(rgba(20,20,15,.05),rgba(20,20,15,.24)),url(${item.imageUrl})`, backgroundSize: "cover", backgroundPosition: "center" } : undefined}><span className="source-chip">{item.source}</span><b>{item.imageUrl ? "" : item.glyph}</b><small>{item.domain}</small></div><div className="card-copy"><div className="tags"><span>{item.category}</span><button className="tag-edit" title="修改小类名称" onClick={event => { event.stopPropagation(); renameSubcategory(item); }}>{item.subcategory} <b>✎</b></button></div><h2>{item.title}</h2><p>{item.summary || item.content?.slice(0, 170)}</p><footer><span>{item.savedAt}</span><span>点开站内阅读 →</span></footer></div></article>)}</div>
             {!filtered.length && <div className="empty"><span>⌁</span><h2>还没有找到相近的收藏</h2><p>换一个更模糊的关键词试试看。</p></div>}
           </div>
         )}
@@ -184,7 +205,7 @@ export default function Home() {
 
       <nav className="bottom-nav"><button className={tab === "inbox" ? "active" : ""} onClick={() => setTab("inbox")}><span>⌁</span>收件箱</button><button className="quick-add" onClick={() => setTab("inbox")}>＋</button><button className={tab === "library" ? "active" : ""} onClick={() => setTab("library")}><span>▦</span>内容库</button></nav>
 
-      {selected && <div className="modal-backdrop" onClick={() => setSelected(null)}><article className="reader" onClick={e => e.stopPropagation()}><button className="close" onClick={() => setSelected(null)}>×</button><div className={`reader-hero ${selected.accent}`} style={selected.imageUrl ? { backgroundImage: `linear-gradient(rgba(20,20,15,.1),rgba(20,20,15,.22)),url(${selected.imageUrl})`, backgroundSize: "cover", backgroundPosition: "center" } : undefined}><span>{selected.source}</span><b>{selected.imageUrl ? "" : selected.glyph}</b></div><div className="reader-body"><div className="tags"><span>{selected.category}</span><span>{selected.subcategory}</span>{selected.aiProcessed && <span>AI 整理</span>}</div><h1>{selected.title}</h1><p className="lead">{selected.summary}</p><hr /><h3>站内正文</h3><p className="article-text">{selected.content || "该平台没有向网页访问器开放正文，因此目前只能显示标题和 AI 摘要。你仍可通过下方按钮查看原始内容。"}</p><div className="reader-actions"><button onClick={() => { setItems(old => old.map(i => i.id === selected.id ? { ...i, read: true } : i)); fetch("/api/items", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: selected.id, read: true }) }); }}>✓ 标为已读</button><a href={selected.url} target="_blank" rel="noreferrer">查看原始页面 ↗</a></div></div></article></div>}
+      {selected && <div className="modal-backdrop" onClick={() => setSelected(null)}><article className="reader" onClick={e => e.stopPropagation()}><button className="close" onClick={() => setSelected(null)}>×</button><div className={`reader-hero ${selected.accent}`} style={selected.imageUrl ? { backgroundImage: `linear-gradient(rgba(20,20,15,.1),rgba(20,20,15,.22)),url(${selected.imageUrl})`, backgroundSize: "cover", backgroundPosition: "center" } : undefined}><span>{selected.source}</span><b>{selected.imageUrl ? "" : selected.glyph}</b></div><div className="reader-body"><div className="tags"><span>{selected.category}</span><button className="tag-edit" title="修改小类名称" onClick={() => renameSubcategory(selected)}>{selected.subcategory} <b>✎</b></button>{selected.aiProcessed && <span>AI 整理</span>}</div><h1>{selected.title}</h1><p className="lead">{selected.summary}</p><hr /><h3>站内正文</h3><p className="article-text">{selected.content || "该平台没有向网页访问器开放正文，因此目前只能显示标题和 AI 摘要。你仍可通过下方按钮查看原始内容。"}</p><div className="reader-actions"><button onClick={() => { setItems(old => old.map(i => i.id === selected.id ? { ...i, read: true } : i)); fetch("/api/items", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: selected.id, read: true }) }); }}>✓ 标为已读</button><a href={selected.url} target="_blank" rel="noreferrer">查看原始页面 ↗</a></div></div></article></div>}
       {setup && <div className="modal-backdrop" onClick={() => setSetup(false)}><article className="setup-card" onClick={e => e.stopPropagation()}><button className="close" onClick={() => setSetup(false)}>×</button><span className="setup-icon">⌁</span><p className="eyebrow">IPHONE QUICK SAVE</p><h2>从任何 App，一键收进拾集</h2><ol><li><b>1</b><span>打开 iPhone「快捷指令」，新建快捷指令。</span></li><li><b>2</b><span>打开“在共享表单中显示”，接收类型选择“URL”。</span></li><li><b>3</b><span>加入“打开 URL”，填写下方地址，并把链接末尾接上“快捷指令输入”。</span></li><li><b>4</b><span>命名为“收藏到拾集”。以后在小红书、Safari 等 App 点分享即可。</span></li></ol><code>{typeof window !== "undefined" ? `${window.location.origin}/save?url=` : "/save?url="}</code><button className="primary" onClick={() => navigator.clipboard?.writeText(`${window.location.origin}/save?url=`)}>复制快捷入口</button><small>第一次使用会要求登录；之后收藏会直接同步到你的私人资料库。</small></article></div>}
     </main>
   );
