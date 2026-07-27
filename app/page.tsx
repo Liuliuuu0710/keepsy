@@ -75,7 +75,14 @@ function decodeEntities(value = "") {
 }
 
 function readableItem<T extends Item>(item: T): T {
-  return { ...item, title: decodeEntities(item.title), summary: decodeEntities(item.summary), content: decodeEntities(item.content || "") };
+  const decodedContent = decodeEntities(item.content || "");
+  const codeMarkers = [
+    "var __INLINE_SCRIPT__", "localStorage.getItem(", "document.getElementById(",
+    "regeneratorRuntime", "WeixinJSBridge", "function _typeof", "Object.defineProperty(",
+  ];
+  const codeStart = codeMarkers.map(marker => decodedContent.indexOf(marker)).filter(index => index >= 0).sort((a, b) => a - b)[0];
+  const content = codeStart == null ? decodedContent : decodedContent.slice(0, codeStart).trim();
+  return { ...item, title: decodeEntities(item.title), summary: decodeEntities(item.summary), content };
 }
 
 function isVideoItem(item: Item) {
@@ -95,6 +102,7 @@ export default function Home() {
   ]);
   const [ready, setReady] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [refreshingId, setRefreshingId] = useState<number | null>(null);
   const [setup, setSetup] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
 
@@ -169,6 +177,27 @@ export default function Home() {
     if (!response.ok) return window.alert(data.error || "修改失败，请稍后再试。");
     setItems(old => old.map(saved => saved.id === item.id ? { ...saved, title: next } : saved));
     setSelected(current => current?.id === item.id ? { ...current, title: next } : current);
+  }
+
+  async function refreshItem(item: Item) {
+    setRefreshingId(item.id);
+    try {
+      const response = await fetch("/api/items", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: item.url, refresh: true }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "重新整理失败");
+      const spec = categoryMap[data.item.category] || categoryMap.生活;
+      const refreshed = readableItem({ ...data.item, accent: spec.accent, glyph: spec.glyph, savedAt: item.savedAt } as Item);
+      setItems(old => old.map(saved => saved.id === item.id ? refreshed : saved));
+      setSelected(refreshed);
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : "重新整理失败，请稍后再试。");
+    } finally {
+      setRefreshingId(null);
+    }
   }
 
   async function send(e: FormEvent) {
@@ -246,7 +275,7 @@ export default function Home() {
 
       <nav className="bottom-nav"><button className={tab === "inbox" ? "active" : ""} onClick={() => setTab("inbox")}><span>⌁</span>收件箱</button><button className="quick-add" onClick={() => setTab("inbox")}>＋</button><button className={tab === "library" ? "active" : ""} onClick={() => setTab("library")}><span>▦</span>内容库</button></nav>
 
-      {selected && <div className="modal-backdrop" onClick={() => setSelected(null)}><article className="reader" onClick={e => e.stopPropagation()}><button className="close" onClick={() => setSelected(null)}>×</button><div className={`reader-hero ${selected.accent}`} style={selected.imageUrl ? { backgroundImage: `linear-gradient(rgba(20,20,15,.1),rgba(20,20,15,.22)),url(${selected.imageUrl})`, backgroundSize: "cover", backgroundPosition: "center" } : undefined}><span>{selected.source}</span><b>{selected.imageUrl ? "" : selected.glyph}</b></div><div className="reader-body"><div className="tags"><button className="tag-edit" title="修改大类" onClick={() => renameCategory(selected)}>{selected.category} <b>✎</b></button><button className="tag-edit" title="修改小类名称" onClick={() => renameSubcategory(selected)}>{selected.subcategory} <b>✎</b></button>{isVideoItem(selected) && <span>视频转文字</span>}{selected.aiProcessed && <span>AI 整理</span>}</div><h1>{selected.title}<button className="title-edit" onClick={() => renameTitle(selected)} aria-label="修改标题">✎</button></h1><p className="lead">{selected.summary}</p><hr /><h3>{isVideoItem(selected) ? "视频文字稿" : "站内正文"}</h3><p className="article-text">{selected.content || (isVideoItem(selected) ? "该平台没有公开字幕或可读取的视频文件，因此暂时无法生成文字稿。你仍可通过下方按钮查看原始视频。" : "该平台没有向网页访问器开放正文，因此目前只能显示标题和 AI 摘要。你仍可通过下方按钮查看原始内容。")}</p><div className="reader-actions"><button onClick={() => { setItems(old => old.map(i => i.id === selected.id ? { ...i, read: true } : i)); fetch("/api/items", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: selected.id, read: true }) }); }}>✓ 标为已读</button><a href={selected.url} target="_blank" rel="noreferrer">查看原始页面 ↗</a></div></div></article></div>}
+      {selected && <div className="modal-backdrop" onClick={() => setSelected(null)}><article className="reader" onClick={e => e.stopPropagation()}><button className="close" onClick={() => setSelected(null)}>×</button><div className={`reader-hero ${selected.accent}`} style={selected.imageUrl ? { backgroundImage: `linear-gradient(rgba(20,20,15,.1),rgba(20,20,15,.22)),url(${selected.imageUrl})`, backgroundSize: "cover", backgroundPosition: "center" } : undefined}><span>{selected.source}</span><b>{selected.imageUrl ? "" : selected.glyph}</b></div><div className="reader-body"><div className="tags"><button className="tag-edit" title="修改大类" onClick={() => renameCategory(selected)}>{selected.category} <b>✎</b></button><button className="tag-edit" title="修改小类名称" onClick={() => renameSubcategory(selected)}>{selected.subcategory} <b>✎</b></button>{isVideoItem(selected) && <span>视频转文字</span>}{selected.aiProcessed && <span>AI 整理</span>}</div><h1>{selected.title}<button className="title-edit" onClick={() => renameTitle(selected)} aria-label="修改标题">✎</button></h1><p className="lead">{selected.summary}</p><hr /><h3>{isVideoItem(selected) ? "视频文字稿" : "站内正文"}</h3><p className="article-text">{selected.content || (isVideoItem(selected) ? "该平台没有公开字幕或可读取的视频文件，因此暂时无法生成文字稿。你仍可通过下方按钮查看原始视频。" : "该平台没有向网页访问器开放正文，因此目前只能显示标题和 AI 摘要。你可以点击下方“重新提取并整理”再次尝试。")}</p><div className="reader-actions"><button disabled={refreshingId === selected.id} onClick={() => refreshItem(selected)}>{refreshingId === selected.id ? "正在重新整理…" : "↻ 重新提取并整理"}</button><button onClick={() => { setItems(old => old.map(i => i.id === selected.id ? { ...i, read: true } : i)); fetch("/api/items", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: selected.id, read: true }) }); }}>✓ 标为已读</button><a href={selected.url} target="_blank" rel="noreferrer">查看原始页面 ↗</a></div></div></article></div>}
       {setup && <div className="modal-backdrop" onClick={() => setSetup(false)}><article className="setup-card" onClick={e => e.stopPropagation()}><button className="close" onClick={() => setSetup(false)}>×</button><span className="setup-icon">⌁</span><p className="eyebrow">IPHONE QUICK SAVE</p><h2>从任何 App，一键收进拾集</h2><ol><li><b>1</b><span>打开 iPhone「快捷指令」，新建快捷指令。</span></li><li><b>2</b><span>打开“在共享表单中显示”，接收类型选择“URL”。</span></li><li><b>3</b><span>加入“打开 URL”，填写下方地址，并把链接末尾接上“快捷指令输入”。</span></li><li><b>4</b><span>命名为“收藏到拾集”。以后在小红书、Safari 等 App 点分享即可。</span></li></ol><code>{typeof window !== "undefined" ? `${window.location.origin}/save?url=` : "/save?url="}</code><button className="primary" onClick={() => navigator.clipboard?.writeText(`${window.location.origin}/save?url=`)}>复制快捷入口</button><small>第一次使用会要求登录；之后收藏会直接同步到你的私人资料库。</small></article></div>}
     </main>
   );

@@ -220,12 +220,12 @@ export async function GET() {
 
 export async function POST(request: Request) {
   try {
-    const payload = await request.json() as { url?: string; note?: string };
+    const payload = await request.json() as { url?: string; note?: string; refresh?: boolean };
     const url = safeUrl(payload.url || "");
     const email = await ownerEmail();
     const existing = await getDb().select().from(savedItems).where(and(eq(savedItems.ownerEmail, email), eq(savedItems.url, url.toString()))).limit(1);
     const repairExisting = existing[0] && /__INLINE_SCRIPT__|document\.getElementById|window\.__|function\s*\(/i.test(existing[0].content);
-    if (existing[0] && !repairExisting) return Response.json({ item: existing[0], duplicate: true });
+    if (existing[0] && !repairExisting && !payload.refresh) return Response.json({ item: existing[0], duplicate: true });
     let page = { title: url.hostname, description: payload.note || "", content: "", imageUrl: "" };
     try { page = await extractPage(url); } catch { /* keep a useful bookmark even when a platform blocks extraction */ }
     if (payload.note?.trim()) page.description = `${payload.note.trim()} ${page.description}`.trim();
