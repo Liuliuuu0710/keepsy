@@ -76,8 +76,8 @@ async function analyze(input: { title: string; description: string; content: str
   const response = await fetch("https://api.openai.com/v1/responses", {
     method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
     body: JSON.stringify({
-      model: "gpt-5.6-luna", reasoning: { effort: "low" }, max_output_tokens: 450,
-      input: `你是私人知识库的整理助手。根据内容返回严格 JSON，不要 markdown。category 必须是：${CATEGORIES.join("、")} 之一；subcategory 是 2-6 个中文字；summary 是 45-90 字中文摘要。\n标题：${input.title}\n来源：${input.domain}\n描述：${input.description}\n正文：${input.content.slice(0, 9000)}`,
+      model: "gpt-5-nano", reasoning: { effort: "low" }, max_output_tokens: 180,
+      input: `你是私人知识库的整理助手。根据内容返回严格 JSON，不要 markdown。category 必须是：${CATEGORIES.join("、")} 之一；subcategory 是 2-6 个中文字；summary 是 45-90 字中文摘要。\n标题：${input.title}\n来源：${input.domain}\n描述：${input.description}\n正文：${input.content.slice(0, 2500)}`,
       text: { format: { type: "json_schema", name: "saved_item", strict: true, schema: { type: "object", additionalProperties: false, properties: { category: { type: "string", enum: CATEGORIES }, subcategory: { type: "string" }, summary: { type: "string" } }, required: ["category", "subcategory", "summary"] } } },
     }),
   });
