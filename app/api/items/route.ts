@@ -62,6 +62,35 @@ function meta(html: string, key: string) {
   return decode(patterns.map(p => html.match(p)?.[1]).find(Boolean) || "");
 }
 
+function cleanReadableHtml(fragment: string) {
+  const text = decode(fragment
+    .replace(/<(script|style|noscript|template|svg|canvas)[^>]*>[\s\S]*?<\/\1>/gi, " ")
+    .replace(/<(br|\/p|\/section|\/div|\/li|\/h[1-6])\b[^>]*>/gi, "\n")
+    .replace(/<[^>]+>/g, " "));
+  return text
+    .replace(/(?:var\s+__INLINE_SCRIPT__|window\.__|document\.getElementById|function\s*\([^)]*\)\s*\{)[\s\S]*$/i, "")
+    .replace(/微信扫一扫[^。；\n]*|取消允许|轻点两下取消[^。；\n]*|在小程序中沉浸阅读|点击阅读原文|预览时标签不可点/gi, " ")
+    .replace(/[ \t]+/g, " ")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim()
+    .slice(0, 18000);
+}
+
+function extractWechatContent(html: string) {
+  const marker = html.match(/<[^>]+\bid=["']js_content["'][^>]*>/i);
+  if (marker?.index == null) return "";
+  const start = marker.index + marker[0].length;
+  const tail = html.slice(start);
+  const boundaries = [
+    tail.search(/<div[^>]+\bid=["']js_pc_qr_code["']/i),
+    tail.search(/<div[^>]+\bclass=["'][^"']*rich_media_area_extra/i),
+    tail.search(/<\/article>/i),
+    tail.search(/<script\b/i),
+  ].filter(index => index > 0);
+  const end = boundaries.length ? Math.min(...boundaries) : Math.min(tail.length, 500_000);
+  return cleanReadableHtml(tail.slice(0, end));
+}
+
 function isVideoHost(url: URL) {
   return /(^|\.)youtube\.com$|(^|\.)youtu\.be$|(^|\.)vimeo\.com$|(^|\.)bilibili\.com$|(^|\.)instagram\.com$|(^|\.)threads\.net$|(^|\.)xiaohongshu\.com$/.test(url.hostname);
 }
@@ -140,7 +169,8 @@ async function extractPage(url: URL) {
         try { content = await transcribeMedia(safeUrl(new URL(media, url).toString())); } catch { /* platform did not expose a downloadable media file */ }
       }
     }
-    if (!content) content = decode(html.replace(/<script[\s\S]*?<\/script>/gi, " ").replace(/<style[\s\S]*?<\/style>/gi, " ").replace(/<noscript[\s\S]*?<\/noscript>/gi, " ").replace(/<[^>]+>/g, " ")).slice(0, 18000);
+    if (!content && /mp\.weixin\.qq\.com|weixin\.qq\.com/.test(url.hostname)) content = extractWechatContent(html);
+    if (!content) content = cleanReadableHtml(html);
     return { title: title.slice(0, 240), description: description.slice(0, 700), content, imageUrl };
   } finally { clearTimeout(timer); }
 }
@@ -152,8 +182,25 @@ async function analyze(input: { title: string; description: string; content: str
   const response = await fetch("https://api.openai.com/v1/responses", {
     method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
     body: JSON.stringify({
-      model: "gpt-5-nano", reasoning: { effort: "low" }, max_output_tokens: 180,
-      input: `你是私人知识库的整理助手。根据内容返回严格 JSON，不要 markdown。category 必须是：${categories.join("、")} 之一；优先选择语义最贴切的使用者自定义类别。subcategory 是 2-6 个中文字；summary 是 45-90 字中文摘要。\n标题：${input.title}\n来源：${input.domain}\n描述：${input.description}\n正文：${input.content.slice(0, 2500)}`,
+      model: "gpt-5-nano", reasoning: { effort: "low" }, max_output_tokens: 220,
+      input: `你是私人知识库的内容编辑。请先识别并忽略页面菜单、分享提示、关注引导、版权声明、推荐阅读、JavaScript/CSS 代码和重复标题，再根据真正正文返回严格 JSON，不要 markdown。
+
+分类要求：
+- category 必须从这些大类中选择：${categories.join("、")}
+- 优先选择语义最贴切的使用者自定义类别，不要只根据来源平台分类
+- subcategory 用 2-8 个中文字准确描述具体主题
+
+摘要要求：
+- 70-130 个中文字，写成 2-3 句自然中文
+- 第一优先说明文章讨论什么；随后给出最重要的事实、观点、方法、时间地点或参与条件
+- 让没有打开原文的人也能判断是否值得阅读
+- 不照抄标题，不使用“本文介绍了”“值得一读”等空话
+- 若正文不足，只总结能够确认的信息，不猜测、不补造
+
+<标题>${input.title}</标题>
+<来源>${input.domain}</来源>
+<页面描述>${input.description}</页面描述>
+<正文>${input.content.slice(0, 4500)}</正文>`,
       text: { format: { type: "json_schema", name: "saved_item", strict: true, schema: { type: "object", additionalProperties: false, properties: { category: { type: "string", enum: categories }, subcategory: { type: "string" }, summary: { type: "string" } }, required: ["category", "subcategory", "summary"] } } },
     }),
   });
@@ -177,14 +224,20 @@ export async function POST(request: Request) {
     const url = safeUrl(payload.url || "");
     const email = await ownerEmail();
     const existing = await getDb().select().from(savedItems).where(and(eq(savedItems.ownerEmail, email), eq(savedItems.url, url.toString()))).limit(1);
-    if (existing[0]) return Response.json({ item: existing[0], duplicate: true });
+    const repairExisting = existing[0] && /__INLINE_SCRIPT__|document\.getElementById|window\.__|function\s*\(/i.test(existing[0].content);
+    if (existing[0] && !repairExisting) return Response.json({ item: existing[0], duplicate: true });
     let page = { title: url.hostname, description: payload.note || "", content: "", imageUrl: "" };
     try { page = await extractPage(url); } catch { /* keep a useful bookmark even when a platform blocks extraction */ }
     if (payload.note?.trim()) page.description = `${payload.note.trim()} ${page.description}`.trim();
     const customCategories = await getDb().select().from(categoryDefinitions).where(eq(categoryDefinitions.ownerEmail, email));
     const categories = [...CATEGORIES, ...customCategories.map(item => item.name).filter(name => !CATEGORIES.includes(name))];
     const ai = await analyze({ ...page, domain: url.hostname }, categories);
-    const [item] = await getDb().insert(savedItems).values({ ownerEmail: email, url: url.toString(), title: page.title, source: sourceFor(url.hostname), domain: url.hostname.replace(/^www\./, ""), category: ai.category, subcategory: ai.subcategory, summary: ai.summary, content: page.content, imageUrl: page.imageUrl || null, readTime: Math.max(1, Math.ceil(page.content.length / 600)), aiProcessed: ai.aiProcessed }).returning();
+    const values = { title: page.title, source: sourceFor(url.hostname), domain: url.hostname.replace(/^www\./, ""), category: ai.category, subcategory: ai.subcategory, summary: ai.summary, content: page.content, imageUrl: page.imageUrl || null, readTime: Math.max(1, Math.ceil(page.content.length / 600)), aiProcessed: ai.aiProcessed };
+    if (existing[0]) {
+      const [item] = await getDb().update(savedItems).set(values).where(and(eq(savedItems.id, existing[0].id), eq(savedItems.ownerEmail, email))).returning();
+      return Response.json({ item, duplicate: false, repaired: true });
+    }
+    const [item] = await getDb().insert(savedItems).values({ ownerEmail: email, url: url.toString(), ...values }).returning();
     return Response.json({ item }, { status: 201 });
   } catch (error) { return Response.json({ error: error instanceof Error ? error.message : "收藏失败" }, { status: 400 }); }
 }

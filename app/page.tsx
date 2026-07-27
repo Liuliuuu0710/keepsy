@@ -190,8 +190,8 @@ export default function Home() {
         if (!response.ok) throw new Error(data.error || "收藏失败");
         const spec = categoryMap[data.item.category] || categoryMap.生活;
         const item = readableItem({ ...data.item, accent: spec.accent, glyph: spec.glyph, savedAt: "刚刚" } as Item);
-        setItems(old => data.duplicate ? old : [item, ...old]);
-        setMessages(m => [...m, { text: `${data.duplicate ? "这条已经收藏过了" : "收好了"} ✓\n${item.category} → ${item.subcategory}\n${item.aiProcessed ? "AI 已完成摘要与分类。" : "已抽取正文并同步云端；AI 密钥配置后会自动智能分类。"}` }]);
+        setItems(old => data.duplicate ? old : data.repaired ? old.map(saved => saved.id === item.id ? item : saved) : [item, ...old]);
+        setMessages(m => [...m, { text: `${data.duplicate ? "这条已经收藏过了" : data.repaired ? "已重新抓取并修复摘要" : "收好了"} ✓\n${item.category} → ${item.subcategory}\n${item.aiProcessed ? "AI 已完成摘要与分类。" : "已抽取正文并同步云端；AI 密钥配置后会自动智能分类。"}` }]);
       } catch (error) { setMessages(m => [...m, { text: `没有收成功：${error instanceof Error ? error.message : "请稍后再试"}` }]); }
       finally { setSaving(false); }
     } else if (moveMatch && items.length) {
