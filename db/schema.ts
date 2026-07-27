@@ -20,3 +20,12 @@ export const savedItems = sqliteTable("saved_items", {
   uniqueIndex("saved_items_owner_url_unique").on(table.ownerEmail, table.url),
   index("saved_items_owner_created_idx").on(table.ownerEmail, table.createdAt),
 ]);
+
+export const categoryDefinitions = sqliteTable("category_definitions", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  ownerEmail: text("owner_email").notNull(),
+  name: text("name").notNull(),
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
+}, table => [
+  uniqueIndex("category_definitions_owner_name_unique").on(table.ownerEmail, table.name),
+]);

@@ -1,6 +1,6 @@
 import { and, desc, eq } from "drizzle-orm";
 import { getDb } from "../../../db";
-import { savedItems } from "../../../db/schema";
+import { categoryDefinitions, savedItems } from "../../../db/schema";
 import { getChatGPTUser } from "../../chatgpt-auth";
 
 const CATEGORIES = ["工作", "学习", "生活", "健康", "美妆", "学术", "心理"];
@@ -145,7 +145,7 @@ async function extractPage(url: URL) {
   } finally { clearTimeout(timer); }
 }
 
-async function analyze(input: { title: string; description: string; content: string; domain: string }) {
+async function analyze(input: { title: string; description: string; content: string; domain: string }, categories: string[]) {
   const fallback = fallbackCategory(`${input.title} ${input.description} ${input.content.slice(0, 1000)}`);
   const apiKey = process.env.OPENAI_API_KEY;
   if (!apiKey) return { ...fallback, summary: input.description || "内容已保存，等待稍后阅读。", aiProcessed: false };
@@ -153,8 +153,8 @@ async function analyze(input: { title: string; description: string; content: str
     method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
     body: JSON.stringify({
       model: "gpt-5-nano", reasoning: { effort: "low" }, max_output_tokens: 180,
-      input: `你是私人知识库的整理助手。根据内容返回严格 JSON，不要 markdown。category 必须是：${CATEGORIES.join("、")} 之一；subcategory 是 2-6 个中文字；summary 是 45-90 字中文摘要。\n标题：${input.title}\n来源：${input.domain}\n描述：${input.description}\n正文：${input.content.slice(0, 2500)}`,
-      text: { format: { type: "json_schema", name: "saved_item", strict: true, schema: { type: "object", additionalProperties: false, properties: { category: { type: "string", enum: CATEGORIES }, subcategory: { type: "string" }, summary: { type: "string" } }, required: ["category", "subcategory", "summary"] } } },
+      input: `你是私人知识库的整理助手。根据内容返回严格 JSON，不要 markdown。category 必须是：${categories.join("、")} 之一；优先选择语义最贴切的使用者自定义类别。subcategory 是 2-6 个中文字；summary 是 45-90 字中文摘要。\n标题：${input.title}\n来源：${input.domain}\n描述：${input.description}\n正文：${input.content.slice(0, 2500)}`,
+      text: { format: { type: "json_schema", name: "saved_item", strict: true, schema: { type: "object", additionalProperties: false, properties: { category: { type: "string", enum: categories }, subcategory: { type: "string" }, summary: { type: "string" } }, required: ["category", "subcategory", "summary"] } } },
     }),
   });
   if (!response.ok) return { ...fallback, summary: input.description || "内容已保存，等待稍后阅读。", aiProcessed: false };
@@ -181,7 +181,9 @@ export async function POST(request: Request) {
     let page = { title: url.hostname, description: payload.note || "", content: "", imageUrl: "" };
     try { page = await extractPage(url); } catch { /* keep a useful bookmark even when a platform blocks extraction */ }
     if (payload.note?.trim()) page.description = `${payload.note.trim()} ${page.description}`.trim();
-    const ai = await analyze({ ...page, domain: url.hostname });
+    const customCategories = await getDb().select().from(categoryDefinitions).where(eq(categoryDefinitions.ownerEmail, email));
+    const categories = [...CATEGORIES, ...customCategories.map(item => item.name).filter(name => !CATEGORIES.includes(name))];
+    const ai = await analyze({ ...page, domain: url.hostname }, categories);
     const [item] = await getDb().insert(savedItems).values({ ownerEmail: email, url: url.toString(), title: page.title, source: sourceFor(url.hostname), domain: url.hostname.replace(/^www\./, ""), category: ai.category, subcategory: ai.subcategory, summary: ai.summary, content: page.content, imageUrl: page.imageUrl || null, readTime: Math.max(1, Math.ceil(page.content.length / 600)), aiProcessed: ai.aiProcessed }).returning();
     return Response.json({ item }, { status: 201 });
   } catch (error) { return Response.json({ error: error instanceof Error ? error.message : "收藏失败" }, { status: 400 }); }
@@ -190,12 +192,17 @@ export async function POST(request: Request) {
 export async function PATCH(request: Request) {
   try {
     const email = await ownerEmail();
-    const body = await request.json() as { id?: number; category?: string; subcategory?: string; read?: boolean };
+    const body = await request.json() as { id?: number; title?: string; category?: string; subcategory?: string; read?: boolean };
     if (!body.id) return Response.json({ error: "缺少收藏编号" }, { status: 400 });
-    const update: { category?: string; subcategory?: string; read?: boolean } = {};
+    const update: { title?: string; category?: string; subcategory?: string; read?: boolean } = {};
+    if (body.title?.trim()) update.title = body.title.trim().slice(0, 240);
     if (body.category) update.category = body.category.slice(0, 30);
     if (body.subcategory) update.subcategory = body.subcategory.slice(0, 40);
     if (typeof body.read === "boolean") update.read = body.read;
+    if (update.category && !CATEGORIES.includes(update.category)) {
+      const exists = await getDb().select().from(categoryDefinitions).where(and(eq(categoryDefinitions.ownerEmail, email), eq(categoryDefinitions.name, update.category))).limit(1);
+      if (!exists[0]) await getDb().insert(categoryDefinitions).values({ ownerEmail: email, name: update.category });
+    }
     const [item] = await getDb().update(savedItems).set(update).where(and(eq(savedItems.id, body.id), eq(savedItems.ownerEmail, email))).returning();
     return Response.json({ item });
   } catch (error) { return Response.json({ error: error instanceof Error ? error.message : "更新失败" }, { status: 400 }); }
