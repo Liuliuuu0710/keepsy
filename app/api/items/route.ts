@@ -62,6 +62,61 @@ function meta(html: string, key: string) {
   return decode(patterns.map(p => html.match(p)?.[1]).find(Boolean) || "");
 }
 
+function isVideoHost(url: URL) {
+  return /(^|\.)youtube\.com$|(^|\.)youtu\.be$|(^|\.)vimeo\.com$|(^|\.)bilibili\.com$|(^|\.)instagram\.com$|(^|\.)threads\.net$|(^|\.)xiaohongshu\.com$/.test(url.hostname);
+}
+
+function youtubeTranscript(html: string) {
+  const match = html.match(/"captionTracks":(\[[\s\S]*?\]),"audioTracks"/);
+  if (!match) return "";
+  try {
+    const tracks = JSON.parse(match[1]) as { baseUrl?: string; languageCode?: string }[];
+    const track = tracks.find(item => /^zh/.test(item.languageCode || "")) || tracks.find(item => /^en/.test(item.languageCode || "")) || tracks[0];
+    return track?.baseUrl || "";
+  } catch {
+    return "";
+  }
+}
+
+async function fetchYouTubeTranscript(html: string) {
+  const captionUrl = youtubeTranscript(html);
+  if (!captionUrl) return "";
+  try {
+    const response = await fetch(`${captionUrl}&fmt=json3`, { headers: { "User-Agent": "Mozilla/5.0 (compatible; ShijiBot/1.0)" } });
+    if (!response.ok) return "";
+    const data = await response.json() as { events?: { segs?: { utf8?: string }[] }[] };
+    return decode((data.events || []).flatMap(event => event.segs || []).map(segment => segment.utf8 || "").join(" ")).slice(0, 18000);
+  } catch {
+    return "";
+  }
+}
+
+async function transcribeMedia(mediaUrl: URL) {
+  const apiKey = process.env.OPENAI_API_KEY;
+  if (!apiKey) return "";
+  const response = await fetch(mediaUrl, {
+    headers: { "User-Agent": "Mozilla/5.0 (compatible; ShijiBot/1.0)" },
+    redirect: "follow",
+  });
+  if (!response.ok) return "";
+  const type = response.headers.get("content-type")?.split(";")[0] || "";
+  const size = Number(response.headers.get("content-length") || "0");
+  if ((!type.startsWith("audio/") && !type.startsWith("video/")) || !size || size > 20 * 1024 * 1024) return "";
+  const extension = type.split("/")[1]?.replace("quicktime", "mov") || "mp4";
+  const form = new FormData();
+  form.append("model", "gpt-4o-mini-transcribe");
+  form.append("response_format", "json");
+  form.append("file", new Blob([await response.arrayBuffer()], { type }), `video.${extension}`);
+  const transcription = await fetch("https://api.openai.com/v1/audio/transcriptions", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${apiKey}` },
+    body: form,
+  });
+  if (!transcription.ok) return "";
+  const data = await transcription.json() as { text?: string };
+  return decode(data.text || "").slice(0, 18000);
+}
+
 async function extractPage(url: URL) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 9000);
@@ -69,12 +124,23 @@ async function extractPage(url: URL) {
     const response = await fetch(url, { signal: controller.signal, headers: { "User-Agent": "Mozilla/5.0 (compatible; ShijiBot/1.0)" }, redirect: "follow" });
     if (!response.ok) throw new Error(`网页返回 ${response.status}`);
     const type = response.headers.get("content-type") || "";
-    if (!type.includes("text/html")) return { title: url.hostname, description: "非网页内容已保存", content: "", imageUrl: "" };
+    if (!type.includes("text/html")) {
+      const content = await transcribeMedia(url);
+      return { title: url.pathname.split("/").pop() || url.hostname, description: content ? "视频内容已自动转成文字。" : "媒体链接已保存，但文件过大或无法公开读取。", content, imageUrl: "" };
+    }
     const html = (await response.text()).slice(0, 1_500_000);
     const title = meta(html, "og:title") || decode(html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1]?.trim() || url.hostname);
     const description = meta(html, "og:description") || meta(html, "description");
     const imageUrl = meta(html, "og:image");
-    const content = decode(html.replace(/<script[\s\S]*?<\/script>/gi, " ").replace(/<style[\s\S]*?<\/style>/gi, " ").replace(/<noscript[\s\S]*?<\/noscript>/gi, " ").replace(/<[^>]+>/g, " ")).slice(0, 18000);
+    let content = "";
+    if (/youtube\.com|youtu\.be/.test(url.hostname)) content = await fetchYouTubeTranscript(html);
+    if (!content && isVideoHost(url)) {
+      const media = meta(html, "og:video") || meta(html, "og:video:url") || meta(html, "twitter:player:stream");
+      if (media) {
+        try { content = await transcribeMedia(safeUrl(new URL(media, url).toString())); } catch { /* platform did not expose a downloadable media file */ }
+      }
+    }
+    if (!content) content = decode(html.replace(/<script[\s\S]*?<\/script>/gi, " ").replace(/<style[\s\S]*?<\/style>/gi, " ").replace(/<noscript[\s\S]*?<\/noscript>/gi, " ").replace(/<[^>]+>/g, " ")).slice(0, 18000);
     return { title: title.slice(0, 240), description: description.slice(0, 700), content, imageUrl };
   } finally { clearTimeout(timer); }
 }
