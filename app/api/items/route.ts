@@ -214,6 +214,28 @@ export async function GET() {
   try {
     const email = await ownerEmail();
     const items = await getDb().select().from(savedItems).where(eq(savedItems.ownerEmail, email)).orderBy(desc(savedItems.createdAt), desc(savedItems.id)).limit(250);
+    const pollutedIndex = items.findIndex(item => /__INLINE_SCRIPT__|localStorage\.getItem|document\.getElementById|regeneratorRuntime|WeixinJSBridge|function\s*\(/i.test(item.content));
+    if (pollutedIndex >= 0) {
+      const old = items[pollutedIndex];
+      try {
+        const url = safeUrl(old.url);
+        const page = await extractPage(url);
+        const customCategories = await getDb().select().from(categoryDefinitions).where(eq(categoryDefinitions.ownerEmail, email));
+        const categories = [...CATEGORIES, ...customCategories.map(item => item.name).filter(name => !CATEGORIES.includes(name))];
+        const ai = await analyze({ ...page, domain: url.hostname }, categories);
+        const [repaired] = await getDb().update(savedItems).set({
+          title: page.title,
+          category: ai.category,
+          subcategory: ai.subcategory,
+          summary: ai.summary,
+          content: page.content,
+          imageUrl: page.imageUrl || null,
+          readTime: Math.max(1, Math.ceil(page.content.length / 600)),
+          aiProcessed: ai.aiProcessed,
+        }).where(and(eq(savedItems.id, old.id), eq(savedItems.ownerEmail, email))).returning();
+        if (repaired) items[pollutedIndex] = repaired;
+      } catch { /* return the safely filtered client view and retry on a future load */ }
+    }
     return Response.json({ items });
   } catch (error) { return Response.json({ error: error instanceof Error ? error.message : "读取失败" }, { status: 500 }); }
 }
