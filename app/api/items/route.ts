@@ -41,7 +41,17 @@ function safeUrl(raw: string) {
 }
 
 function decode(value: string) {
-  return value.replace(/&nbsp;/gi, " ").replace(/&amp;/gi, "&").replace(/&quot;/gi, '"').replace(/&#39;/gi, "'").replace(/&lt;/gi, "<").replace(/&gt;/gi, ">");
+  let decoded = value;
+  for (let pass = 0; pass < 3; pass++) {
+    const next = decoded
+      .replace(/&#x([0-9a-f]+);?/gi, (_, hex: string) => String.fromCodePoint(parseInt(hex, 16)))
+      .replace(/&#(\d+);?/g, (_, number: string) => String.fromCodePoint(parseInt(number, 10)))
+      .replace(/&nbsp;/gi, " ").replace(/&amp;/gi, "&").replace(/&quot;/gi, '"')
+      .replace(/&apos;|&#39;/gi, "'").replace(/&lt;/gi, "<").replace(/&gt;/gi, ">");
+    if (next === decoded) break;
+    decoded = next;
+  }
+  return decoded.replace(/\s+/g, " ").trim();
 }
 
 function meta(html: string, key: string) {
@@ -64,7 +74,7 @@ async function extractPage(url: URL) {
     const title = meta(html, "og:title") || decode(html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1]?.trim() || url.hostname);
     const description = meta(html, "og:description") || meta(html, "description");
     const imageUrl = meta(html, "og:image");
-    const content = decode(html.replace(/<script[\s\S]*?<\/script>/gi, " ").replace(/<style[\s\S]*?<\/style>/gi, " ").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim()).slice(0, 18000);
+    const content = decode(html.replace(/<script[\s\S]*?<\/script>/gi, " ").replace(/<style[\s\S]*?<\/style>/gi, " ").replace(/<noscript[\s\S]*?<\/noscript>/gi, " ").replace(/<[^>]+>/g, " ")).slice(0, 18000);
     return { title: title.slice(0, 240), description: description.slice(0, 700), content, imageUrl };
   } finally { clearTimeout(timer); }
 }
