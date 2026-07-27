@@ -177,12 +177,13 @@ async function extractPage(url: URL) {
 
 async function analyze(input: { title: string; description: string; content: string; domain: string }, categories: string[]) {
   const fallback = fallbackCategory(`${input.title} ${input.description} ${input.content.slice(0, 1000)}`);
+  const isLongKnowledge = input.content.length >= 1200;
   const apiKey = process.env.OPENAI_API_KEY;
   if (!apiKey) return { ...fallback, summary: input.description || "内容已保存，等待稍后阅读。", aiProcessed: false };
   const response = await fetch("https://api.openai.com/v1/responses", {
     method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
     body: JSON.stringify({
-      model: "gpt-5-nano", reasoning: { effort: "low" }, max_output_tokens: 220,
+      model: "gpt-5-nano", reasoning: { effort: "low" }, max_output_tokens: isLongKnowledge ? 700 : 260,
       input: `你是私人知识库的内容编辑。请先识别并忽略页面菜单、分享提示、关注引导、版权声明、推荐阅读、JavaScript/CSS 代码和重复标题，再根据真正正文返回严格 JSON，不要 markdown。
 
 分类要求：
@@ -191,16 +192,37 @@ async function analyze(input: { title: string; description: string; content: str
 - subcategory 用 2-8 个中文字准确描述具体主题
 
 摘要要求：
-- 70-130 个中文字，写成 2-3 句自然中文
-- 第一优先说明文章讨论什么；随后给出最重要的事实、观点、方法、时间地点或参与条件
-- 让没有打开原文的人也能判断是否值得阅读
+${isLongKnowledge ? `- 这是知识长文，summary 必须输出层级分明的纯文本大纲，严格使用以下格式：
+一句话结论：用不超过 45 字说清核心结论
+
+核心观点
+- 观点一（每点不超过 35 字）
+- 观点二
+- 观点三
+
+分层大纲
+1. 一级主题
+   1.1 关键概念或论据
+   1.2 方法、步骤或案例
+2. 一级主题
+   2.1 关键概念或论据
+
+行动清单
+- 读者可以立刻执行的动作
+- 最多 3 项
+- 总字数控制在 260-450 个中文字；一级主题 3-6 个，每个主题下 1-3 个二级要点
+- 合并重复内容，删除宣传、寒暄、课程预告和安装命令的琐碎展开
+- 保留重要数字、步骤、定义和因果关系，不写连续长段落`
+: `- 70-130 个中文字，写成 2-3 句自然中文
+- 第一优先说明内容讨论什么；随后给出最重要的事实、观点、方法或参与条件
+- 让没有打开原文的人也能判断是否值得阅读`}
 - 不照抄标题，不使用“本文介绍了”“值得一读”等空话
 - 若正文不足，只总结能够确认的信息，不猜测、不补造
 
 <标题>${input.title}</标题>
 <来源>${input.domain}</来源>
 <页面描述>${input.description}</页面描述>
-<正文>${input.content.slice(0, 4500)}</正文>`,
+<正文>${input.content.slice(0, isLongKnowledge ? 12000 : 4500)}</正文>`,
       text: { format: { type: "json_schema", name: "saved_item", strict: true, schema: { type: "object", additionalProperties: false, properties: { category: { type: "string", enum: categories }, subcategory: { type: "string" }, summary: { type: "string" } }, required: ["category", "subcategory", "summary"] } } },
     }),
   });
