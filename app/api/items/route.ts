@@ -304,3 +304,18 @@ export async function PATCH(request: Request) {
     return Response.json({ item });
   } catch (error) { return Response.json({ error: error instanceof Error ? error.message : "更新失败" }, { status: 400 }); }
 }
+
+export async function DELETE(request: Request) {
+  try {
+    const email = await ownerEmail();
+    const body = await request.json() as { id?: number };
+    if (!body.id) return Response.json({ error: "缺少收藏编号" }, { status: 400 });
+    const [item] = await getDb().delete(savedItems)
+      .where(and(eq(savedItems.id, body.id), eq(savedItems.ownerEmail, email)))
+      .returning();
+    if (!item) return Response.json({ error: "没有找到这条收藏" }, { status: 404 });
+    return Response.json({ deleted: true, id: item.id });
+  } catch (error) {
+    return Response.json({ error: error instanceof Error ? error.message : "删除失败" }, { status: 400 });
+  }
+}
