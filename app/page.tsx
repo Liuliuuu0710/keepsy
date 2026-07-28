@@ -122,6 +122,10 @@ export default function Home() {
   const [updatingId, setUpdatingId] = useState<number | null>(null);
   const [deletingId, setDeletingId] = useState<number | null>(null);
   const [setup, setSetup] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [importText, setImportText] = useState("");
+  const [importSource, setImportSource] = useState("iMessage");
+  const [importProgress, setImportProgress] = useState<{ done: number; total: number; saved: number } | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -272,6 +276,42 @@ export default function Home() {
     }
   }
 
+  function extractImportUrls(text: string) {
+    const normalized = text.replace(/\\u0026/g, "&").replace(/\\\//g, "/");
+    const matches = normalized.match(/https?:\/\/[^\s"'<>，。；、\])}]+/gi) || [];
+    return Array.from(new Set(matches.map(url => url.replace(/[.,;!?）】」]+$/, "")))).slice(0, 50);
+  }
+
+  async function loadImportFile(file?: File) {
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) return window.alert("文件请控制在 5MB 以内。");
+    setImportText(await file.text());
+  }
+
+  async function runBulkImport() {
+    const urls = extractImportUrls(importText);
+    if (!urls.length) return window.alert("没有识别到网页链接。请粘贴聊天记录，或上传包含链接的 TXT、CSV、JSON 文件。");
+    setImportProgress({ done: 0, total: urls.length, saved: 0 });
+    let saved = 0;
+    for (let index = 0; index < urls.length; index++) {
+      try {
+        const response = await fetch("/api/items", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url: urls[index], note: `批量导入自 ${importSource}` }),
+        });
+        const data = await response.json();
+        if (response.ok && data.item) {
+          const spec = categoryMap[data.item.category] || categoryMap.生活;
+          const imported = readableItem({ ...data.item, accent: spec.accent, glyph: spec.glyph, savedAt: "刚刚" } as Item);
+          setItems(old => data.duplicate ? old : [imported, ...old.filter(item => item.id !== imported.id)]);
+          if (!data.duplicate) saved++;
+        }
+      } catch { /* continue importing the remaining links */ }
+      setImportProgress({ done: index + 1, total: urls.length, saved });
+    }
+  }
+
   async function send(e: FormEvent) {
     e.preventDefault();
     const value = input.trim();
@@ -317,6 +357,7 @@ export default function Home() {
           <button className={tab === "library" ? "active" : ""} onClick={() => setTab("library")}><span>▦</span> 内容库</button>
         </nav>
         <div className="side-section"><p>分类</p>{categories.slice(1).map(cat => <button key={cat} onClick={() => { setCategory(cat); setTab("library"); }}><i className={`dot ${categoryMap[cat]?.accent || "coral"}`} />{cat}<em>{items.filter(i => i.category === cat).length}</em></button>)}</div>
+        <button className="iphone-entry import-entry" onClick={() => setImportOpen(true)}><span>⇩</span><p>批量导入收藏<small>聊天记录 · 小红书 · YouTube</small></p><b>→</b></button>
         <button className="iphone-entry" onClick={() => setSetup(true)}><span>⌁</span><p>添加到 iPhone 分享<small>用快捷指令一键收藏</small></p><b>→</b></button>
         <div className="weekly"><span>本周回顾</span><strong>{items.length}</strong><p>条灵感已同步到云端</p><div><i /></div></div>
         <div className="profile"><span>Y</span><p>我的拾集<small>仅自己可见</small></p><button>•••</button></div>
@@ -345,9 +386,10 @@ export default function Home() {
         )}
       </section>
 
-      <nav className="bottom-nav"><button className={tab === "inbox" ? "active" : ""} onClick={() => setTab("inbox")}><span>⌁</span>收件箱</button><button className="quick-add" onClick={() => setTab("inbox")}>＋</button><button className={tab === "library" ? "active" : ""} onClick={() => setTab("library")}><span>▦</span>内容库</button></nav>
+      <nav className="bottom-nav"><button className={tab === "inbox" ? "active" : ""} onClick={() => setTab("inbox")}><span>⌁</span>收件箱</button><button className="quick-add" onClick={() => setImportOpen(true)}>＋</button><button className={tab === "library" ? "active" : ""} onClick={() => setTab("library")}><span>▦</span>内容库</button></nav>
 
       {selected && <div className="modal-backdrop" onClick={() => setSelected(null)}><article className="reader" onClick={e => e.stopPropagation()}><button className="close" onClick={() => setSelected(null)}>×</button><div className={`reader-hero ${selected.accent}`} style={selected.imageUrl ? { backgroundImage: `linear-gradient(rgba(20,20,15,.1),rgba(20,20,15,.22)),url(${selected.imageUrl})`, backgroundSize: "cover", backgroundPosition: "center" } : undefined}><span>{selected.source}</span><b>{selected.imageUrl ? "" : selected.glyph}</b></div><div className="reader-body"><div className="tags"><button className="tag-edit" title="修改大类" onClick={() => renameCategory(selected)}>{selected.category} <b>✎</b></button><button className="tag-edit" title="修改小类名称" onClick={() => renameSubcategory(selected)}>{selected.subcategory} <b>✎</b></button>{isVideoItem(selected) && <span>视频转文字</span>}{selected.aiProcessed && <span>AI 整理</span>}{selected.read && <span className="read-status">✓ 已读</span>}</div><h1>{selected.title}<button className="title-edit" onClick={() => renameTitle(selected)} aria-label="修改标题">✎</button></h1><StructuredSummary text={selected.summary} /><hr /><details className="source-details"><summary>{isVideoItem(selected) ? "展开视频文字稿" : "展开原始正文"}</summary><p className="article-text">{selected.content || (isVideoItem(selected) ? "该平台没有公开字幕或可读取的视频文件，因此暂时无法生成文字稿。你仍可通过下方按钮查看原始视频。" : "该平台没有向网页访问器开放正文，因此目前只能显示标题和 AI 摘要。你可以点击下方“重新提取并整理”再次尝试。")}</p></details><div className="reader-actions"><button disabled={refreshingId === selected.id} onClick={() => refreshItem(selected)}>{refreshingId === selected.id ? "正在重新整理…" : "↻ 重新提取并整理"}</button><button className={selected.read ? "read-active" : ""} disabled={updatingId === selected.id} onClick={() => toggleRead(selected)}>{updatingId === selected.id ? "正在更新…" : selected.read ? "↶ 标为未读" : "✓ 标为已读"}</button><a href={selected.url} target="_blank" rel="noreferrer">查看原始页面 ↗</a><button className="delete-action" disabled={deletingId === selected.id} onClick={() => deleteItem(selected)}>{deletingId === selected.id ? "正在删除…" : "删除收藏"}</button></div></div></article></div>}
+      {importOpen && <div className="modal-backdrop" onClick={() => !importProgress || importProgress.done === importProgress.total ? setImportOpen(false) : undefined}><article className="import-card" onClick={event => event.stopPropagation()}><button className="close" disabled={Boolean(importProgress && importProgress.done < importProgress.total)} onClick={() => setImportOpen(false)}>×</button><p className="eyebrow">BULK IMPORT</p><h2>批量导入收藏</h2><p className="import-intro">粘贴聊天记录，或上传收藏夹导出文件。拾集会自动找出链接、去重、读取并智能分类。</p><div className="source-options">{["iMessage","小红书","YouTube","其他来源"].map(source => <button className={importSource === source ? "active" : ""} key={source} onClick={() => setImportSource(source)}>{source}</button>)}</div><textarea value={importText} onChange={event => setImportText(event.target.value)} placeholder={"在这里粘贴聊天记录或一批链接…\n\n例如：\n今天看到这个很有用 https://example.com/article"} /><label className="file-drop">⇧ 上传 TXT / CSV / JSON<input type="file" accept=".txt,.csv,.json,text/plain,text/csv,application/json" onChange={event => loadImportFile(event.target.files?.[0])} /></label>{importProgress && <div className="import-progress"><div><i style={{ width: `${Math.round(importProgress.done / importProgress.total * 100)}%` }} /></div><p>{importProgress.done < importProgress.total ? `正在整理 ${importProgress.done + 1}/${importProgress.total}…` : `导入完成：新增 ${importProgress.saved} 条，重复 ${importProgress.total - importProgress.saved} 条`}</p></div>}<button className="import-submit" disabled={Boolean(importProgress && importProgress.done < importProgress.total)} onClick={runBulkImport}>{importProgress && importProgress.done < importProgress.total ? "正在批量导入…" : `识别并导入${extractImportUrls(importText).length ? ` ${extractImportUrls(importText).length} 条` : ""}`}</button><small>单次最多导入 50 个链接。私人平台若没有开放原文，仍会保存链接及能够读取的标题信息。</small></article></div>}
       {setup && <div className="modal-backdrop" onClick={() => setSetup(false)}><article className="setup-card" onClick={e => e.stopPropagation()}><button className="close" onClick={() => setSetup(false)}>×</button><span className="setup-icon">⌁</span><p className="eyebrow">IPHONE QUICK SAVE</p><h2>从任何 App，一键收进拾集</h2><ol><li><b>1</b><span>打开 iPhone「快捷指令」，新建快捷指令。</span></li><li><b>2</b><span>打开“在共享表单中显示”，接收类型选择“URL”。</span></li><li><b>3</b><span>加入“打开 URL”，填写下方地址，并把链接末尾接上“快捷指令输入”。</span></li><li><b>4</b><span>命名为“收藏到拾集”。以后在小红书、Safari 等 App 点分享即可。</span></li></ol><code>{typeof window !== "undefined" ? `${window.location.origin}/save?url=` : "/save?url="}</code><button className="primary" onClick={() => navigator.clipboard?.writeText(`${window.location.origin}/save?url=`)}>复制快捷入口</button><small>第一次使用会要求登录；之后收藏会直接同步到你的私人资料库。</small></article></div>}
     </main>
   );
