@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>拾集网页助手</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <main>
+    <header><span>拾</span><div><h1>拾集网页助手</h1><p id="site">读取当前收藏页</p></div></header>
+    <label>自动向下读取
+      <select id="scrolls">
+        <option value="3">约 3 屏</option>
+        <option value="8" selected>约 8 屏</option>
+        <option value="15">约 15 屏</option>
+        <option value="30">尽可能多</option>
+      </select>
+    </label>
+    <button id="scan">扫描当前页面</button>
+    <section id="result" hidden>
+      <strong id="count">0</strong><span> 个可导入链接</span>
+      <textarea id="preview" readonly></textarea>
+      <button id="send">送到拾集预览</button>
+    </section>
+    <p class="status" id="status">请先打开 X、小红书、YouTube、Medium、Substack 或其他收藏列表。</p>
+    <small>助手只读取你当前打开的页面，不读取密码，也不会上传 Cookie。</small>
+  </main>
+  <script src="popup.js"></script>
+</body>
+</html>

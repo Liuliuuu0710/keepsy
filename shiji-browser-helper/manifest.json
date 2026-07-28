@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "拾集网页助手",
+  "version": "1.0.0",
+  "description": "从当前收藏页批量提取链接，并送入拾集智能整理。",
+  "permissions": ["activeTab", "scripting", "storage", "tabs"],
+  "host_permissions": ["https://shiji-private-inbox.y11iu66666.chatgpt.site/*"],
+  "action": {
+    "default_title": "导入当前收藏页",
+    "default_popup": "popup.html"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://shiji-private-inbox.y11iu66666.chatgpt.site/*"],
+      "js": ["content-bridge.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}
