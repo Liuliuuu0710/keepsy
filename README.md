@@ -1,98 +1,132 @@
-# vinext-starter
+# 拾集 · 私人知识收件箱
 
-A clean full-stack starter running on
-[vinext](https://github.com/cloudflare/vinext), with optional Cloudflare D1 and
-Drizzle support.
+拾集是一个面向个人的跨平台知识收藏工具。把小红书、X、Threads、Instagram、微信公众号、Medium、Substack、YouTube、普通网页或视频链接交给它，它会尝试读取内容、生成摘要、自动分类，并在适合手机阅读的内容库中展示。
 
-## Prerequisites
+线上版本：<https://shiji-private-inbox.y11iu66666.chatgpt.site>
 
-- Node.js `>=22.13.0`
+> 当前站点为私人部署。仓库不会包含 API Key、登录 Cookie 或用户收藏数据。
 
-## Quick Start
+## 主要功能
+
+- 聊天式收藏：在收件箱中粘贴链接即可开始整理。
+- 网页正文提取：保存标题、图片、正文、来源和阅读时间。
+- AI 分类：默认支持工作、学习、生活、健康、美妆、学术、心理，也支持用户自定义大类和小类。
+- 内容编辑：可修改标题、大类和小类。
+- 知识长文模式：生成一句话结论、核心观点、分层大纲和行动清单。
+- 视频内容整理：优先读取公开视频字幕；符合条件时尝试语音转文字。
+- 站内阅读：无需跳转到原 App 即可查看摘要、知识大纲和已提取正文。
+- 阅读管理：标记已读/未读、删除收藏，并按小类显示阅读进度。
+- 批量导入：支持粘贴聊天记录或上传 TXT、CSV、JSON，自动提取和去重链接。
+- iPhone 分享入口：可通过快捷指令把其他 App 的链接送入拾集。
+- 浏览器助手：扫描当前收藏页，适配小红书、X、YouTube、Medium、Substack，并提供通用网页模式。
+- 云端同步：收藏、分类和阅读状态持久保存在 Cloudflare D1，并按登录用户隔离。
+
+## 产品流程
+
+```text
+链接 / 聊天记录 / 收藏页
+          ↓
+  页面读取或字幕提取
+          ↓
+ AI 摘要、分类与大纲
+          ↓
+   私人云端内容库
+          ↓
+ 搜索、阅读、编辑、进度管理
+```
+
+## 技术栈
+
+- React + TypeScript
+- vinext / Vite
+- Cloudflare Workers
+- Cloudflare D1
+- Drizzle ORM
+- Sign in with ChatGPT
+- OpenAI Responses API
+- Chrome Extension Manifest V3
+
+## 目录结构
+
+```text
+app/
+  api/items/          收藏、更新、删除与内容处理接口
+  api/categories/     自定义分类接口
+  save/               iPhone 快捷收藏入口
+  page.tsx            收件箱、内容库和阅读器
+db/
+  schema.ts           D1 数据表
+drizzle/              数据库迁移
+shiji-browser-helper/ 浏览器扩展源码
+public/
+  shiji-browser-helper.zip
+.openai/
+  hosting.json        Sites 资源声明
+```
+
+## 本地开发
+
+要求 Node.js `>=22.13.0`。
 
 ```bash
 npm install
+copy .env.example .env.local
 npm run dev
+```
+
+生产构建：
+
+```bash
 npm run build
 ```
 
-This starter does not use `wrangler.jsonc`.
+## 环境变量
 
-## Included Shape
+复制 `.env.example` 为 `.env.local`：
 
-- edit site code under `app/`
-- `.openai/hosting.json` declares optional Sites D1 and R2 bindings
-- `vite.config.ts` simulates declared bindings for local development
-- `db/schema.ts` starts intentionally empty
-- `examples/d1/` contains an optional D1 example surface
-- `drizzle.config.ts` supports local migration generation when needed
-
-## Workspace Auth Headers
-
-OpenAI workspace sites can read the current user's email from
-`oai-authenticated-user-email`.
-
-SIWC-authenticated workspace sites may also receive
-`oai-authenticated-user-full-name` when the user's SIWC profile has a non-empty
-`name` claim. The full-name value is percent-encoded UTF-8 and is accompanied by
-`oai-authenticated-user-full-name-encoding: percent-encoded-utf-8`.
-
-Treat the full name as optional and fall back to email when it is absent:
-
-```tsx
-import { headers } from "next/headers";
-
-export default async function Home() {
-  const requestHeaders = await headers();
-  const email = requestHeaders.get("oai-authenticated-user-email");
-  const encodedFullName = requestHeaders.get("oai-authenticated-user-full-name");
-  const fullName =
-    encodedFullName &&
-    requestHeaders.get("oai-authenticated-user-full-name-encoding") ===
-      "percent-encoded-utf-8"
-      ? decodeURIComponent(encodedFullName)
-      : null;
-
-  const displayName = fullName ?? email;
-  // ...
-}
+```env
+OPENAI_API_KEY=
 ```
 
-## Optional Dispatch-Owned ChatGPT Sign-In
+不要提交 `.env.local`。线上环境变量需要在站点托管设置中单独配置。
 
-Import the ready-to-use helpers from `app/chatgpt-auth.ts` when the site needs
-optional or required ChatGPT sign-in:
+## 数据与隐私
 
-- Use `getChatGPTUser()` for optional signed-in UI.
-- Use `requireChatGPTUser(returnTo)` for server-rendered pages that should send
-  anonymous visitors through Sign in with ChatGPT.
-- Use `chatGPTSignInPath(returnTo)` and `chatGPTSignOutPath(returnTo)` for
-  browser links or actions.
-- Pass a same-origin relative `returnTo` path for the destination after sign-in
-  or sign-out. The helper validates and safely encodes it.
-- Mark protected pages with `export const dynamic = "force-dynamic"` because
-  they depend on per-request identity headers.
+- 收藏数据按当前登录用户的邮箱隔离。
+- API Key 仅保存在本地环境文件或托管平台的加密环境变量中。
+- 浏览器助手不会上传密码或 Cookie，只读取用户主动打开并扫描的页面。
+- 批量导入在执行前会显示链接预览。
+- 私人平台限制抓取时，系统只保存能够确认的标题、描述和链接，不绕过登录或付费限制。
 
-Dispatch owns `/signin-with-chatgpt`, `/signout-with-chatgpt`, `/callback`, the
-OAuth cookies, and identity header injection. Do not implement app routes for
-those reserved paths. Routes that do not import and call the helper remain
-anonymous-compatible.
+## 浏览器助手
 
-SIWC establishes identity only; it does not prove workspace membership. Use the
-Sites hosting platform's access policy controls for workspace-wide restrictions,
-or enforce explicit server-side membership or allowlist checks.
+1. 下载并解压 `public/shiji-browser-helper.zip`。
+2. Chrome 打开 `chrome://extensions`。
+3. 开启开发者模式。
+4. 选择“加载已解压的扩展程序”。
+5. 选择 `shiji-browser-helper` 文件夹。
+6. 打开目标收藏页，点击扩展并扫描。
+7. 点击“送到拾集预览”，确认后批量导入。
 
-Use SIWC for account pages, user-specific dashboards, saved records, and write
-actions tied to the current ChatGPT user. Leave public content anonymous.
+目前针对小红书帖子、X 帖文和 YouTube 视频做了专门链接识别。Medium、Substack 和其他站点使用通用列表提取。网站结构变化时可能需要更新适配规则。
 
-## Useful Commands
+## 当前限制
 
-- `npm run dev`: start local development
-- `npm run build`: verify the vinext build output
-- `npm test`: build the starter and verify its rendered loading skeleton
-- `npm run db:generate`: generate Drizzle migrations after schema changes
+- iOS 网页无法直接读取完整 iMessage 历史记录；需要分享、导出或后续的 Mac 端助手。
+- 小红书等平台没有面向普通用户的稳定私人收藏 API，网页助手依赖当前登录页面。
+- YouTube“稍后观看”和观看历史不能通过官方 Data API 完整读取，需使用网页助手。
+- 部分视频平台不公开字幕或媒体文件，可能只能保存链接和页面摘要。
+- 批量 AI 处理会产生 API 调用费用，建议先小批量测试。
 
-## Learn More
+## 路线图
 
-- [vinext Documentation](https://github.com/cloudflare/vinext)
-- [Drizzle D1 Guide](https://orm.drizzle.team/docs/get-started/d1-new)
+- Google OAuth 与 YouTube 播放列表官方同步
+- Mac 端 iMessage 链接连接器
+- 更多平台收藏页适配器
+- 导入任务队列、暂停与失败重试
+- 标签、全文搜索和跨内容关联
+- 摘要模板与分类规则个性化
+
+## License
+
+Private project. All rights reserved.
