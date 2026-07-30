@@ -29,3 +29,12 @@ export const categoryDefinitions = sqliteTable("category_definitions", {
 }, table => [
   uniqueIndex("category_definitions_owner_name_unique").on(table.ownerEmail, table.name),
 ]);
+
+export const categoryExclusions = sqliteTable("category_exclusions", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  ownerEmail: text("owner_email").notNull(),
+  name: text("name").notNull(),
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
+}, table => [
+  uniqueIndex("category_exclusions_owner_name_unique").on(table.ownerEmail, table.name),
+]);

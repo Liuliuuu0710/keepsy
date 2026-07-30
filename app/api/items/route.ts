@@ -1,6 +1,6 @@
 import { and, desc, eq } from "drizzle-orm";
 import { getDb } from "../../../db";
-import { categoryDefinitions, savedItems } from "../../../db/schema";
+import { categoryDefinitions, categoryExclusions, savedItems } from "../../../db/schema";
 import { getChatGPTUser } from "../../chatgpt-auth";
 
 const CATEGORIES = ["工作", "学习", "生活", "健康", "美妆", "学术", "心理"];
@@ -19,7 +19,7 @@ function sourceFor(domain: string) {
   return "网页";
 }
 
-function fallbackCategory(text: string) {
+function fallbackCategory(text: string, categories: string[]) {
   const rules: [string, RegExp, string][] = [
     ["学术", /论文|研究|academic|paper|journal/i, "研究方法"],
     ["健康", /健康|运动|睡眠|饮食|health|fitness/i, "健康习惯"],
@@ -28,8 +28,15 @@ function fallbackCategory(text: string) {
     ["工作", /工作|效率|管理|商业|职场|productivity/i, "效率系统"],
     ["学习", /学习|读书|课程|知识|learn/i, "知识输入"],
   ];
-  const match = rules.find(([, re]) => re.test(text));
-  return { category: match?.[0] || "生活", subcategory: match?.[2] || "生活灵感" };
+  const match = rules.find(([name, re]) => categories.includes(name) && re.test(text));
+  return { category: match?.[0] || (categories.includes("生活") ? "生活" : categories[0]), subcategory: match?.[2] || "待整理" };
+}
+
+async function availableCategories(email: string) {
+  const custom = await getDb().select().from(categoryDefinitions).where(eq(categoryDefinitions.ownerEmail, email));
+  const excluded = await getDb().select().from(categoryExclusions).where(eq(categoryExclusions.ownerEmail, email));
+  const excludedNames = new Set(excluded.map(item => item.name));
+  return [...CATEGORIES, ...custom.map(item => item.name).filter(name => !CATEGORIES.includes(name))].filter(name => !excludedNames.has(name));
 }
 
 function safeUrl(raw: string) {
@@ -176,7 +183,7 @@ async function extractPage(url: URL) {
 }
 
 async function analyze(input: { title: string; description: string; content: string; domain: string }, categories: string[]) {
-  const fallback = fallbackCategory(`${input.title} ${input.description} ${input.content.slice(0, 1000)}`);
+  const fallback = fallbackCategory(`${input.title} ${input.description} ${input.content.slice(0, 1000)}`, categories);
   const isLongKnowledge = input.content.length >= 1200;
   const apiKey = process.env.OPENAI_API_KEY;
   if (!apiKey) return { ...fallback, summary: input.description || "内容已保存，等待稍后阅读。", aiProcessed: false };
@@ -242,8 +249,7 @@ export async function GET() {
       try {
         const url = safeUrl(old.url);
         const page = await extractPage(url);
-        const customCategories = await getDb().select().from(categoryDefinitions).where(eq(categoryDefinitions.ownerEmail, email));
-        const categories = [...CATEGORIES, ...customCategories.map(item => item.name).filter(name => !CATEGORIES.includes(name))];
+        const categories = await availableCategories(email);
         const ai = await analyze({ ...page, domain: url.hostname }, categories);
         const [repaired] = await getDb().update(savedItems).set({
           title: page.title,
@@ -273,8 +279,7 @@ export async function POST(request: Request) {
     let page = { title: url.hostname, description: payload.note || "", content: "", imageUrl: "" };
     try { page = await extractPage(url); } catch { /* keep a useful bookmark even when a platform blocks extraction */ }
     if (payload.note?.trim()) page.description = `${payload.note.trim()} ${page.description}`.trim();
-    const customCategories = await getDb().select().from(categoryDefinitions).where(eq(categoryDefinitions.ownerEmail, email));
-    const categories = [...CATEGORIES, ...customCategories.map(item => item.name).filter(name => !CATEGORIES.includes(name))];
+    const categories = await availableCategories(email);
     const ai = await analyze({ ...page, domain: url.hostname }, categories);
     const values = { title: page.title, source: sourceFor(url.hostname), domain: url.hostname.replace(/^www\./, ""), category: ai.category, subcategory: ai.subcategory, summary: ai.summary, content: page.content, imageUrl: page.imageUrl || null, readTime: Math.max(1, Math.ceil(page.content.length / 600)), aiProcessed: ai.aiProcessed };
     if (existing[0]) {
@@ -297,6 +302,7 @@ export async function PATCH(request: Request) {
     if (body.subcategory) update.subcategory = body.subcategory.slice(0, 40);
     if (typeof body.read === "boolean") update.read = body.read;
     if (update.category && !CATEGORIES.includes(update.category)) {
+      await getDb().delete(categoryExclusions).where(and(eq(categoryExclusions.ownerEmail, email), eq(categoryExclusions.name, update.category)));
       const exists = await getDb().select().from(categoryDefinitions).where(and(eq(categoryDefinitions.ownerEmail, email), eq(categoryDefinitions.name, update.category))).limit(1);
       if (!exists[0]) await getDb().insert(categoryDefinitions).values({ ownerEmail: email, name: update.category });
     }

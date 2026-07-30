@@ -121,6 +121,7 @@ export default function Home() {
   const [refreshingId, setRefreshingId] = useState<number | null>(null);
   const [updatingId, setUpdatingId] = useState<number | null>(null);
   const [deletingId, setDeletingId] = useState<number | null>(null);
+  const [deletingCategory, setDeletingCategory] = useState<string | null>(null);
   const [setup, setSetup] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [importText, setImportText] = useState("");
@@ -206,6 +207,32 @@ export default function Home() {
     if (!response.ok) return window.alert(data.error || "新增失败，请稍后再试。");
     setAvailableCategories(old => Array.from(new Set([...old, name])));
     setCategory(name);
+  }
+
+  async function deleteCategory(name: string) {
+    const itemCount = items.filter(item => item.category === name).length;
+    const warning = itemCount
+      ? `「${name}」中有 ${itemCount} 条收藏。删除后，这些收藏会自动移到其他大类，不会被删除。`
+      : `确定删除大类「${name}」吗？`;
+    if (!window.confirm(warning)) return;
+    setDeletingCategory(name);
+    try {
+      const response = await fetch("/api/categories", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name }),
+      });
+      const data = await response.json();
+      if (!response.ok || !data.deleted) throw new Error(data.error || "删除失败");
+      setAvailableCategories(old => old.filter(item => item !== name));
+      setItems(old => old.map(item => item.category === name ? { ...item, category: data.fallback } : item));
+      setSelected(current => current?.category === name ? { ...current, category: data.fallback } : current);
+      setCategory(current => current === name ? "全部" : current);
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : "删除失败，请稍后再试。");
+    } finally {
+      setDeletingCategory(null);
+    }
   }
 
   async function renameCategory(item: Item) {
@@ -393,7 +420,7 @@ export default function Home() {
         ) : (
           <div className="library-view">
             <div className="library-intro"><div><span className="eyebrow">YOUR COLLECTION</span><h1>值得留下的，<br />都在这里。</h1></div><p>不必记住标题。搜一个模糊的念头，<br />我会帮你把它找回来。</p></div>
-            <div className="filters"><label>⌕<input value={query} onChange={e => setQuery(e.target.value)} placeholder="搜索标题、想法或分类…" /></label><div>{categories.map(cat => <button key={cat} onClick={() => setCategory(cat)} className={category === cat ? "active" : ""}>{cat}</button>)}<button className="add-category" onClick={addCategory}>＋ 新建大类</button></div></div>
+            <div className="filters"><label>⌕<input value={query} onChange={e => setQuery(e.target.value)} placeholder="搜索标题、想法或分类…" /></label><div>{categories.map(cat => cat === "全部" ? <button key={cat} onClick={() => setCategory(cat)} className={category === cat ? "active" : ""}>{cat}</button> : <span className={`category-filter ${category === cat ? "active" : ""}`} key={cat}><button onClick={() => setCategory(cat)}>{cat}</button><button className="remove-category" disabled={deletingCategory === cat} onClick={() => deleteCategory(cat)} aria-label={`删除大类 ${cat}`} title="删除大类">{deletingCategory === cat ? "…" : "×"}</button></span>)}<button className="add-category" onClick={addCategory}>＋ 新建大类</button></div></div>
             <div className="subcategory-groups">{groupedItems.map(group => <section className="subcategory-group" key={group.name}><header className="subcategory-progress"><div><p>小类目</p><h2>{group.name}</h2></div><div className="progress-summary"><span><b>{group.percentage}%</b> 已读</span><small>{group.readCount} 条已读 · {group.unreadCount} 条未读</small></div><div className="progress-track" role="progressbar" aria-label={`${group.name}阅读进度`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={group.percentage}><i style={{ width: `${group.percentage}%` }} /></div></header><div className="card-grid">{group.items.map(item => <article key={item.id} className={`content-card ${item.read ? "is-read" : "is-unread"}`} onClick={() => setSelected(item)}><div className={`visual ${item.accent} ${item.imageUrl ? "has-image" : ""}`} style={item.imageUrl ? { backgroundImage: `linear-gradient(rgba(20,20,15,.05),rgba(20,20,15,.24)),url(${item.imageUrl})`, backgroundSize: "cover", backgroundPosition: "center" } : undefined}><span className="source-chip">{item.source}</span><span className={`read-chip ${item.read ? "" : "unread-chip"}`}>{item.read ? "✓ 已读" : "● 未读"}</span><b>{item.imageUrl ? "" : item.glyph}</b><small>{item.domain}</small></div><div className="card-copy"><div className="tags"><button className="tag-edit" title="修改大类" onClick={event => { event.stopPropagation(); renameCategory(item); }}>{item.category} <b>✎</b></button><button className="tag-edit" title="修改小类名称" onClick={event => { event.stopPropagation(); renameSubcategory(item); }}>{item.subcategory} <b>✎</b></button></div><h2>{item.title}</h2><p>{item.summary || item.content?.slice(0, 170)}</p><footer><span>{item.savedAt}</span><span>{item.read ? "已读 · 再次查看 →" : "未读 · 开始阅读 →"}</span></footer></div></article>)}</div></section>)}</div>
             {!filtered.length && <div className="empty"><span>⌁</span><h2>还没有找到相近的收藏</h2><p>换一个更模糊的关键词试试看。</p></div>}
           </div>
