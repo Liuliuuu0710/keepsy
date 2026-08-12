@@ -7,12 +7,13 @@ export const DEFAULT_CATEGORIES = ["工作", "学习", "生活", "健康", "美�
 
 async function ownerEmail() {
   const user = await getChatGPTUser();
-  return user?.email || "local-preview@shiji.app";
+  return user?.email || null;
 }
 
 export async function GET() {
   try {
     const email = await ownerEmail();
+    if (!email) return Response.json({ categories: DEFAULT_CATEGORIES, demo: true });
     const custom = await getDb().select().from(categoryDefinitions).where(eq(categoryDefinitions.ownerEmail, email)).orderBy(asc(categoryDefinitions.createdAt));
     const excluded = await getDb().select().from(categoryExclusions).where(eq(categoryExclusions.ownerEmail, email));
     const excludedNames = new Set(excluded.map(item => item.name));
@@ -25,6 +26,7 @@ export async function GET() {
 export async function POST(request: Request) {
   try {
     const email = await ownerEmail();
+    if (!email) return Response.json({ error: "请先登录后再新增类别" }, { status: 401 });
     const body = await request.json() as { name?: string };
     const name = body.name?.trim().slice(0, 30);
     if (!name) return Response.json({ error: "请输入类别名称" }, { status: 400 });
@@ -42,6 +44,7 @@ export async function POST(request: Request) {
 export async function DELETE(request: Request) {
   try {
     const email = await ownerEmail();
+    if (!email) return Response.json({ error: "请先登录后再删除类别" }, { status: 401 });
     const body = await request.json() as { name?: string };
     const name = body.name?.trim().slice(0, 30);
     if (!name) return Response.json({ error: "请选择要删除的大类" }, { status: 400 });

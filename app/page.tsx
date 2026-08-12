@@ -117,6 +117,8 @@ export default function Home() {
     { text: "早上好。把今天遇到的好内容发给我，我会替你读、分类和收好。" },
   ]);
   const [ready, setReady] = useState(false);
+  const [authenticated, setAuthenticated] = useState(false);
+  const [viewer, setViewer] = useState<{ displayName: string; email: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const [refreshingId, setRefreshingId] = useState<number | null>(null);
   const [updatingId, setUpdatingId] = useState<number | null>(null);
@@ -130,16 +132,24 @@ export default function Home() {
   const endRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    fetch("/api/items").then(r => r.ok ? r.json() : Promise.reject()).then(data => {
+    fetch("/api/status").then(r => r.json()).then(async status => {
+      setAuthenticated(Boolean(status.authenticated));
+      setViewer(status.user || null);
+      if (!status.authenticated) {
+        setMessages([{ text: "欢迎体验 Keepsy。这里展示的是示范内容；登录后即可建立完全独立的私人收藏库。" }]);
+        return;
+      }
+      const [itemsResponse, categoriesResponse] = await Promise.all([fetch("/api/items"), fetch("/api/categories")]);
+      if (!itemsResponse.ok || !categoriesResponse.ok) throw new Error("私人资料库暂时无法读取");
+      const data = await itemsResponse.json();
+      const categoryData = await categoriesResponse.json();
       const cloudItems = (data.items as (Item & { createdAt?: string })[]).map(item => {
         const spec = categoryMap[item.category] || categoryMap.生活;
         return readableItem({ ...item, accent: spec.accent, glyph: spec.glyph, savedAt: item.createdAt ? new Date(item.createdAt).toLocaleDateString("zh-TW", { month: "short", day: "numeric" }) : "云端" });
       });
       setItems(cloudItems);
+      setAvailableCategories(categoryData.categories);
     }).catch(() => setMessages(m => [...m, { text: "云端暂时没有回应，我仍保留了示范内容。" }])).finally(() => setReady(true));
-  }, []);
-  useEffect(() => {
-    fetch("/api/categories").then(r => r.ok ? r.json() : Promise.reject()).then(data => setAvailableCategories(data.categories)).catch(() => undefined);
   }, []);
   useEffect(() => {
     const receiveBrowserImport = (event: MessageEvent) => {
@@ -177,7 +187,18 @@ export default function Home() {
     }));
   }, [filtered]);
 
+  function signIn() {
+    window.location.href = `/signin-with-chatgpt?return_to=${encodeURIComponent(window.location.pathname + window.location.search)}`;
+  }
+
+  function requireSignIn() {
+    if (authenticated) return true;
+    signIn();
+    return false;
+  }
+
   async function renameSubcategory(item: Item) {
+    if (!requireSignIn()) return;
     const next = window.prompt(`修改「${item.category}」下的小类名称`, item.subcategory)?.trim();
     if (!next || next === item.subcategory) return;
     if (next.length > 40) {
@@ -199,6 +220,7 @@ export default function Home() {
   }
 
   async function addCategory() {
+    if (!requireSignIn()) return;
     const name = window.prompt("新增一个大类名称")?.trim();
     if (!name) return;
     if (name.length > 30) return window.alert("大类名称最多 30 个字。");
@@ -210,6 +232,7 @@ export default function Home() {
   }
 
   async function deleteCategory(name: string) {
+    if (!requireSignIn()) return;
     const itemCount = items.filter(item => item.category === name).length;
     const warning = itemCount
       ? `「${name}」中有 ${itemCount} 条收藏。删除后，这些收藏会自动移到其他大类，不会被删除。`
@@ -236,6 +259,7 @@ export default function Home() {
   }
 
   async function renameCategory(item: Item) {
+    if (!requireSignIn()) return;
     const next = window.prompt(`修改大类\n现有类别：${availableCategories.join("、")}\n也可以直接输入新类别`, item.category)?.trim();
     if (!next || next === item.category) return;
     const response = await fetch("/api/items", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: item.id, category: next }) });
@@ -247,6 +271,7 @@ export default function Home() {
   }
 
   async function renameTitle(item: Item) {
+    if (!requireSignIn()) return;
     const next = window.prompt("修改标题", item.title)?.trim();
     if (!next || next === item.title) return;
     const response = await fetch("/api/items", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: item.id, title: next }) });
@@ -257,6 +282,7 @@ export default function Home() {
   }
 
   async function refreshItem(item: Item) {
+    if (!requireSignIn()) return;
     setRefreshingId(item.id);
     try {
       const response = await fetch("/api/items", {
@@ -278,6 +304,7 @@ export default function Home() {
   }
 
   async function toggleRead(item: Item) {
+    if (!requireSignIn()) return;
     const nextRead = !item.read;
     setUpdatingId(item.id);
     try {
@@ -298,6 +325,7 @@ export default function Home() {
   }
 
   async function deleteItem(item: Item) {
+    if (!requireSignIn()) return;
     if (!window.confirm(`确定删除「${item.title}」吗？\n删除后无法恢复。`)) return;
     setDeletingId(item.id);
     try {
@@ -330,6 +358,7 @@ export default function Home() {
   }
 
   async function runBulkImport() {
+    if (!requireSignIn()) return;
     const urls = extractImportUrls(importText);
     if (!urls.length) return window.alert("没有识别到网页链接。请粘贴聊天记录，或上传包含链接的 TXT、CSV、JSON 文件。");
     setImportProgress({ done: 0, total: urls.length, saved: 0 });
@@ -355,6 +384,7 @@ export default function Home() {
 
   async function send(e: FormEvent) {
     e.preventDefault();
+    if (!requireSignIn()) return;
     const value = input.trim();
     if (!value) return;
     setMessages(m => [...m, { mine: true, text: value }]);
@@ -390,7 +420,7 @@ export default function Home() {
   }
 
   return (
-    <main className="app-shell">
+    <main className={`app-shell ${authenticated ? "" : "demo-mode"}`}>
       <aside className="sidebar">
         <div className="brand"><span className="brand-mark">拾</span><span>拾集<small>你的私人知识收件箱</small></span></div>
         <nav>
@@ -398,14 +428,14 @@ export default function Home() {
           <button className={tab === "library" ? "active" : ""} onClick={() => setTab("library")}><span>▦</span> 内容库</button>
         </nav>
         <div className="side-section"><p>分类</p>{categories.slice(1).map(cat => <button key={cat} onClick={() => { setCategory(cat); setTab("library"); }}><i className={`dot ${categoryMap[cat]?.accent || "coral"}`} />{cat}<em>{items.filter(i => i.category === cat).length}</em></button>)}</div>
-        <button className="iphone-entry import-entry" onClick={() => setImportOpen(true)}><span>⇩</span><p>批量导入收藏<small>聊天记录 · 小红书 · YouTube</small></p><b>→</b></button>
-        <button className="iphone-entry" onClick={() => setSetup(true)}><span>⌁</span><p>添加到 iPhone 分享<small>用快捷指令一键收藏</small></p><b>→</b></button>
+        <button className="iphone-entry import-entry" onClick={() => authenticated ? setImportOpen(true) : signIn()}><span>⇩</span><p>批量导入收藏<small>{authenticated ? "聊天记录 · 小红书 · YouTube" : "登录后使用"}</small></p><b>→</b></button>
+        <button className="iphone-entry" onClick={() => authenticated ? setSetup(true) : signIn()}><span>⌁</span><p>添加到 iPhone 分享<small>{authenticated ? "用快捷指令一键收藏" : "登录后使用"}</small></p><b>→</b></button>
         <div className="weekly"><span>本周回顾</span><strong>{items.length}</strong><p>条灵感已同步到云端</p><div><i /></div></div>
-        <div className="profile"><span>Y</span><p>我的拾集<small>仅自己可见</small></p><button>•••</button></div>
+        <div className="profile"><span>{authenticated ? (viewer?.displayName?.[0] || "Y") : "K"}</span><p>{authenticated ? (viewer?.displayName || "我的 Keepsy") : "演示模式"}<small>{authenticated ? "私人内容仅自己可见" : "登录创建私人收藏库"}</small></p>{authenticated ? <a href="/signout-with-chatgpt?return_to=%2F">退出</a> : <button onClick={signIn}>登录</button>}</div>
       </aside>
 
       <section className="workspace">
-        <header className="topbar"><button className="mobile-brand" onClick={() => setTab("inbox")}>拾</button><div><p>{tab === "inbox" ? "收件箱" : "内容库"}</p><span>{tab === "inbox" ? "有什么值得留下的？" : `${filtered.length} 条收藏，慢慢看`}</span></div><button className="round" onClick={() => setTab("library")} aria-label="搜索">⌕</button></header>
+        <header className="topbar"><button className="mobile-brand" onClick={() => setTab("inbox")}>拾</button><div><p>{tab === "inbox" ? "收件箱" : "内容库"}</p><span>{authenticated ? (tab === "inbox" ? "有什么值得留下的？" : `${filtered.length} 条收藏，慢慢看`) : "公开演示 · 不显示任何用户的私人收藏"}</span></div>{!authenticated && ready && <button className="signin-button" onClick={signIn}>登录使用</button>}<button className="round" onClick={() => setTab("library")} aria-label="搜索">⌕</button></header>
 
         {tab === "inbox" ? (
           <div className="chat-view">
@@ -415,19 +445,19 @@ export default function Home() {
               <div className="smart-card"><div className="smart-head"><span>✦</span><p>今日拾集<small>已经替你整理好了</small></p><b>{items.length}</b></div><div className="mini-grid">{items.slice(0, 3).map(item => <button key={item.id} onClick={() => setSelected(item)}><i className={item.accent}>{item.glyph}</i><span>{item.title}<small>{item.category} · {item.readTime} 分钟</small></span></button>)}</div><button className="see-all" onClick={() => setTab("library")}>查看全部收藏 <span>→</span></button></div>
               <div ref={endRef} />
             </div>
-            <form className="composer" onSubmit={send}><button type="button" aria-label="添加" onClick={() => setSetup(true)}>＋</button><input disabled={saving} value={input} onChange={e => setInput(e.target.value)} placeholder={saving ? "正在整理这条内容…" : "粘贴链接，或告诉我你想找什么…"} /><button className="send" disabled={saving} aria-label="发送">{saving ? "·" : "↑"}</button><p>{ready ? "云端已连接 · 试试：“把它分到工作下的灵感库”" : "正在连接你的私人资料库…"}</p></form>
+            <form className="composer" onSubmit={send}><button type="button" aria-label="添加" onClick={() => authenticated ? setSetup(true) : signIn()}>＋</button><input disabled={saving || !authenticated} value={input} onChange={e => setInput(e.target.value)} placeholder={!authenticated ? "登录后粘贴链接，建立你的私人收藏库" : saving ? "正在整理这条内容…" : "粘贴链接，或告诉我你想找什么…"} /><button className="send" disabled={saving || !authenticated} aria-label="发送">{saving ? "·" : "↑"}</button><p>{ready ? (authenticated ? "云端已连接 · 每位用户拥有独立资料库" : "当前为只读演示 · 登录后才能收藏、编辑和删除") : "正在确认访问状态…"}</p></form>
           </div>
         ) : (
           <div className="library-view">
             <div className="library-intro"><div><span className="eyebrow">YOUR COLLECTION</span><h1>值得留下的，<br />都在这里。</h1></div><p>不必记住标题。搜一个模糊的念头，<br />我会帮你把它找回来。</p></div>
-            <div className="filters"><label>⌕<input value={query} onChange={e => setQuery(e.target.value)} placeholder="搜索标题、想法或分类…" /></label><div>{categories.map(cat => cat === "全部" ? <button key={cat} onClick={() => setCategory(cat)} className={category === cat ? "active" : ""}>{cat}</button> : <span className={`category-filter ${category === cat ? "active" : ""}`} key={cat}><button onClick={() => setCategory(cat)}>{cat}</button><button className="remove-category" disabled={deletingCategory === cat} onClick={() => deleteCategory(cat)} aria-label={`删除大类 ${cat}`} title="删除大类">{deletingCategory === cat ? "…" : "×"}</button></span>)}<button className="add-category" onClick={addCategory}>＋ 新建大类</button></div></div>
+            <div className="filters"><label>⌕<input value={query} onChange={e => setQuery(e.target.value)} placeholder="搜索标题、想法或分类…" /></label><div>{categories.map(cat => cat === "全部" ? <button key={cat} onClick={() => setCategory(cat)} className={category === cat ? "active" : ""}>{cat}</button> : <span className={`category-filter ${category === cat ? "active" : ""}`} key={cat}><button onClick={() => setCategory(cat)}>{cat}</button>{authenticated && <button className="remove-category" disabled={deletingCategory === cat} onClick={() => deleteCategory(cat)} aria-label={`删除大类 ${cat}`} title="删除大类">{deletingCategory === cat ? "…" : "×"}</button>}</span>)}{authenticated ? <button className="add-category" onClick={addCategory}>＋ 新建大类</button> : <button className="add-category" onClick={signIn}>登录后自定义</button>}</div></div>
             <div className="subcategory-groups">{groupedItems.map(group => <section className="subcategory-group" key={group.name}><header className="subcategory-progress"><div><p>小类目</p><h2>{group.name}</h2></div><div className="progress-summary"><span><b>{group.percentage}%</b> 已读</span><small>{group.readCount} 条已读 · {group.unreadCount} 条未读</small></div><div className="progress-track" role="progressbar" aria-label={`${group.name}阅读进度`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={group.percentage}><i style={{ width: `${group.percentage}%` }} /></div></header><div className="card-grid">{group.items.map(item => <article key={item.id} className={`content-card ${item.read ? "is-read" : "is-unread"}`} onClick={() => setSelected(item)}><div className={`visual ${item.accent} ${item.imageUrl ? "has-image" : ""}`} style={item.imageUrl ? { backgroundImage: `linear-gradient(rgba(20,20,15,.05),rgba(20,20,15,.24)),url(${item.imageUrl})`, backgroundSize: "cover", backgroundPosition: "center" } : undefined}><span className="source-chip">{item.source}</span><span className={`read-chip ${item.read ? "" : "unread-chip"}`}>{item.read ? "✓ 已读" : "● 未读"}</span><b>{item.imageUrl ? "" : item.glyph}</b><small>{item.domain}</small></div><div className="card-copy"><div className="tags"><button className="tag-edit" title="修改大类" onClick={event => { event.stopPropagation(); renameCategory(item); }}>{item.category} <b>✎</b></button><button className="tag-edit" title="修改小类名称" onClick={event => { event.stopPropagation(); renameSubcategory(item); }}>{item.subcategory} <b>✎</b></button></div><h2>{item.title}</h2><p>{item.summary || item.content?.slice(0, 170)}</p><footer><span>{item.savedAt}</span><span>{item.read ? "已读 · 再次查看 →" : "未读 · 开始阅读 →"}</span></footer></div></article>)}</div></section>)}</div>
             {!filtered.length && <div className="empty"><span>⌁</span><h2>还没有找到相近的收藏</h2><p>换一个更模糊的关键词试试看。</p></div>}
           </div>
         )}
       </section>
 
-      <nav className="bottom-nav"><button className={tab === "inbox" ? "active" : ""} onClick={() => setTab("inbox")}><span>⌁</span>收件箱</button><button className="quick-add" onClick={() => setImportOpen(true)}>＋</button><button className={tab === "library" ? "active" : ""} onClick={() => setTab("library")}><span>▦</span>内容库</button></nav>
+      <nav className="bottom-nav"><button className={tab === "inbox" ? "active" : ""} onClick={() => setTab("inbox")}><span>⌁</span>收件箱</button><button className="quick-add" onClick={() => authenticated ? setImportOpen(true) : signIn()}>＋</button><button className={tab === "library" ? "active" : ""} onClick={() => setTab("library")}><span>▦</span>内容库</button></nav>
 
       {selected && <div className="modal-backdrop" onClick={() => setSelected(null)}><article className="reader" onClick={e => e.stopPropagation()}><button className="close" onClick={() => setSelected(null)}>×</button><div className={`reader-hero ${selected.accent}`} style={selected.imageUrl ? { backgroundImage: `linear-gradient(rgba(20,20,15,.1),rgba(20,20,15,.22)),url(${selected.imageUrl})`, backgroundSize: "cover", backgroundPosition: "center" } : undefined}><span>{selected.source}</span><b>{selected.imageUrl ? "" : selected.glyph}</b></div><div className="reader-body"><div className="tags"><button className="tag-edit" title="修改大类" onClick={() => renameCategory(selected)}>{selected.category} <b>✎</b></button><button className="tag-edit" title="修改小类名称" onClick={() => renameSubcategory(selected)}>{selected.subcategory} <b>✎</b></button>{isVideoItem(selected) && <span>视频转文字</span>}{selected.aiProcessed && <span>AI 整理</span>}{selected.read && <span className="read-status">✓ 已读</span>}</div><h1>{selected.title}<button className="title-edit" onClick={() => renameTitle(selected)} aria-label="修改标题">✎</button></h1><StructuredSummary text={selected.summary} /><hr /><details className="source-details"><summary>{isVideoItem(selected) ? "展开视频文字稿" : "展开原始正文"}</summary><p className="article-text">{selected.content || (isVideoItem(selected) ? "该平台没有公开字幕或可读取的视频文件，因此暂时无法生成文字稿。你仍可通过下方按钮查看原始视频。" : "该平台没有向网页访问器开放正文，因此目前只能显示标题和 AI 摘要。你可以点击下方“重新提取并整理”再次尝试。")}</p></details><div className="reader-actions"><button disabled={refreshingId === selected.id} onClick={() => refreshItem(selected)}>{refreshingId === selected.id ? "正在重新整理…" : "↻ 重新提取并整理"}</button><button className={selected.read ? "read-active" : ""} disabled={updatingId === selected.id} onClick={() => toggleRead(selected)}>{updatingId === selected.id ? "正在更新…" : selected.read ? "↶ 标为未读" : "✓ 标为已读"}</button><a href={selected.url} target="_blank" rel="noreferrer">查看原始页面 ↗</a><button className="delete-action" disabled={deletingId === selected.id} onClick={() => deleteItem(selected)}>{deletingId === selected.id ? "正在删除…" : "删除收藏"}</button></div></div></article></div>}
       {importOpen && <div className="modal-backdrop" onClick={() => !importProgress || importProgress.done === importProgress.total ? setImportOpen(false) : undefined}><article className="import-card" onClick={event => event.stopPropagation()}><button className="close" disabled={Boolean(importProgress && importProgress.done < importProgress.total)} onClick={() => setImportOpen(false)}>×</button><p className="eyebrow">BULK IMPORT</p><h2>批量导入收藏</h2><p className="import-intro">粘贴聊天记录、上传导出文件，或使用浏览器助手读取当前收藏页。拾集会自动找出链接、去重、读取并智能分类。</p><a className="extension-download" href="/shiji-browser-helper.zip" download>⌁ 下载“拾集网页助手”</a><div className="source-options">{["iMessage","小红书","YouTube","X","Medium","Substack","其他来源"].map(source => <button className={importSource === source ? "active" : ""} key={source} onClick={() => setImportSource(source)}>{source}</button>)}</div><textarea value={importText} onChange={event => setImportText(event.target.value)} placeholder={"在这里粘贴聊天记录或一批链接…\n\n例如：\n今天看到这个很有用 https://example.com/article"} /><label className="file-drop">⇧ 上传 TXT / CSV / JSON<input type="file" accept=".txt,.csv,.json,text/plain,text/csv,application/json" onChange={event => loadImportFile(event.target.files?.[0])} /></label>{importProgress && <div className="import-progress"><div><i style={{ width: `${Math.round(importProgress.done / importProgress.total * 100)}%` }} /></div><p>{importProgress.done < importProgress.total ? `正在整理 ${importProgress.done + 1}/${importProgress.total}…` : `导入完成：新增 ${importProgress.saved} 条，重复 ${importProgress.total - importProgress.saved} 条`}</p></div>}<button className="import-submit" disabled={Boolean(importProgress && importProgress.done < importProgress.total)} onClick={runBulkImport}>{importProgress && importProgress.done < importProgress.total ? "正在批量导入…" : `识别并导入${extractImportUrls(importText).length ? ` ${extractImportUrls(importText).length} 条` : ""}`}</button><small>单次最多导入 50 个链接。浏览器助手只读取你当前打开的收藏页面，不上传账号密码或 Cookie。</small></article></div>}

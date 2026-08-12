@@ -7,7 +7,7 @@ const CATEGORIES = ["工作", "学习", "生活", "健康", "美妆", "学术", 
 
 async function ownerEmail() {
   const user = await getChatGPTUser();
-  return user?.email || "local-preview@shiji.app";
+  return user?.email || null;
 }
 
 function sourceFor(domain: string) {
@@ -242,6 +242,7 @@ ${isLongKnowledge ? `- 这是知识长文，summary 必须输出层级分明的�
 export async function GET() {
   try {
     const email = await ownerEmail();
+    if (!email) return Response.json({ error: "请先登录后查看私人收藏" }, { status: 401 });
     const items = await getDb().select().from(savedItems).where(eq(savedItems.ownerEmail, email)).orderBy(desc(savedItems.createdAt), desc(savedItems.id)).limit(250);
     const pollutedIndex = items.findIndex(item => /__INLINE_SCRIPT__|localStorage\.getItem|document\.getElementById|regeneratorRuntime|WeixinJSBridge|function\s*\(/i.test(item.content));
     if (pollutedIndex >= 0) {
@@ -270,9 +271,10 @@ export async function GET() {
 
 export async function POST(request: Request) {
   try {
+    const email = await ownerEmail();
+    if (!email) return Response.json({ error: "请先登录后再收藏内容" }, { status: 401 });
     const payload = await request.json() as { url?: string; note?: string; refresh?: boolean };
     const url = safeUrl(payload.url || "");
-    const email = await ownerEmail();
     const existing = await getDb().select().from(savedItems).where(and(eq(savedItems.ownerEmail, email), eq(savedItems.url, url.toString()))).limit(1);
     const repairExisting = existing[0] && /__INLINE_SCRIPT__|document\.getElementById|window\.__|function\s*\(/i.test(existing[0].content);
     if (existing[0] && !repairExisting && !payload.refresh) return Response.json({ item: existing[0], duplicate: true });
@@ -294,6 +296,7 @@ export async function POST(request: Request) {
 export async function PATCH(request: Request) {
   try {
     const email = await ownerEmail();
+    if (!email) return Response.json({ error: "请先登录后再编辑收藏" }, { status: 401 });
     const body = await request.json() as { id?: number; title?: string; category?: string; subcategory?: string; read?: boolean };
     if (!body.id) return Response.json({ error: "缺少收藏编号" }, { status: 400 });
     const update: { title?: string; category?: string; subcategory?: string; read?: boolean } = {};
@@ -314,6 +317,7 @@ export async function PATCH(request: Request) {
 export async function DELETE(request: Request) {
   try {
     const email = await ownerEmail();
+    if (!email) return Response.json({ error: "请先登录后再删除收藏" }, { status: 401 });
     const body = await request.json() as { id?: number };
     if (!body.id) return Response.json({ error: "缺少收藏编号" }, { status: 400 });
     const [item] = await getDb().delete(savedItems)
