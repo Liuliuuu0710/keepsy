@@ -132,6 +132,17 @@ export default function Home() {
   const endRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("view") === "library") setTab("library");
+    const previewItem = Number(params.get("item"));
+    if (previewItem) setSelected(seedItems.find(item => item.id === previewItem) || null);
+    if (params.get("portfolio") === "1") {
+      setAuthenticated(false);
+      setViewer(null);
+      setMessages([{ text: "这是 Keepsy 的可交互产品原型。你可以浏览示范收藏、切换分类并打开内容详情。" }]);
+      setReady(true);
+      return;
+    }
     fetch("/api/status").then(r => r.json()).then(async status => {
       setAuthenticated(Boolean(status.authenticated));
       setViewer(status.user || null);

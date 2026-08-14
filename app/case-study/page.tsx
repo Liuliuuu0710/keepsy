@@ -60,6 +60,22 @@ const edgeCases = [
   ["匿名访客", "API 服务端拒绝写入", "仅显示本地示范数据，不消耗 AI 额度"],
 ];
 
+const prototypeUrls = [
+  "/?portfolio=1&view=inbox",
+  "/?portfolio=1&view=library&item=4",
+  "/?portfolio=1&view=library&item=4",
+  "/?portfolio=1&view=library",
+  "/?portfolio=1&view=library",
+];
+
+const prototypeHints = [
+  "在收件箱中查看链接捕获入口",
+  "打开真实详情页，观察正文与来源结构",
+  "查看 AI 结构化摘要与可编辑分类",
+  "浏览云端内容库、分类与阅读状态",
+  "搜索、筛选并打开任意示范收藏",
+];
+
 export default function CaseStudy() {
   const [activeFlow, setActiveFlow] = useState(0);
   const [layer, setLayer] = useState<keyof typeof layers>("product");
@@ -124,7 +140,19 @@ export default function CaseStudy() {
           {workflow.map((step,i)=><button key={step.id} className={activeFlow===i?styles.activeFlow:""} onClick={()=>setActiveFlow(i)} role="tab" aria-selected={activeFlow===i}><span>{step.id}</span><b>{step.icon} {step.name}</b><small>{step.en}</small></button>)}
         </div>
         <div className={styles.flowDetail}>
-          <div className={styles.flowVisual}><div className={styles.signal}>{workflow.map((step,i)=><span key={step.id} className={i<=activeFlow?styles.signalOn:""}>{step.icon}</span>)}</div><div className={styles.packet}><small>CURRENT PACKET</small><b>{active.output}</b><p>{active.note}</p></div></div>
+          <div className={styles.flowVisual}>
+            <div className={styles.prototypeMeta}><span><i /> LIVE PRODUCT PROTOTYPE</span><b>{active.id} / {active.en}</b></div>
+            <div className={styles.phoneStage}>
+              <div className={styles.phoneShadow} />
+              <div className={styles.phoneShell}>
+                <div className={styles.phoneTop}><span>9:41</span><i /><b>● ◒</b></div>
+                <iframe key={prototypeUrls[activeFlow]} className={styles.phoneIframe} src={prototypeUrls[activeFlow]} title={`Keepsy 手机端真实原型：${active.name}`} />
+                <div className={styles.homeIndicator} />
+              </div>
+              <div className={styles.prototypeCallout}><span>{active.icon}</span><div><small>当前观察重点</small><b>{prototypeHints[activeFlow]}</b></div></div>
+            </div>
+            <div className={styles.prototypeFooter}><span>样机内可直接点击和滚动</span><a href={prototypeUrls[activeFlow]} target="_blank" rel="noreferrer">全屏打开真实页面 ↗</a></div>
+          </div>
           <div className={styles.flowText}><span>{active.id} — {active.en.toUpperCase()}</span><h3>{active.title}</h3><p>{active.body}</p><dl><div><dt>INPUT</dt><dd>{activeFlow===0?'跨平台 URL':workflow[activeFlow-1].output}</dd></div><div><dt>OUTPUT</dt><dd>{active.output}</dd></div></dl></div>
         </div>
       </section>
