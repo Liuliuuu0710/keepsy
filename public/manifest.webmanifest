@@ -1,0 +1,14 @@
+{
+  "name": "Keepsy · 拾集",
+  "short_name": "Keepsy",
+  "description": "把散落在各处的好内容，变成随时找得回来的私人知识库。",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f4f1e9",
+  "theme_color": "#e86435",
+  "lang": "zh-Hant",
+  "icons": [
+    { "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

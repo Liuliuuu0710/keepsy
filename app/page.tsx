@@ -21,6 +21,11 @@ type Item = {
   aiProcessed?: boolean;
 };
 
+type InstallPromptEvent = Event & {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
+};
+
 const seedItems: Item[] = [
   { id: 1, title: "让大脑停止内耗的 5 个微习惯", source: "小红书", domain: "xiaohongshu.com", category: "心理", subcategory: "情绪管理", summary: "从减少选择、设定结束时间，到用身体行动打断反刍。", readTime: 4, url: "https://www.xiaohongshu.com", accent: "coral", glyph: "◒", savedAt: "今天 09:42" },
   { id: 2, title: "真正有效的周计划，不是把日程塞满", source: "Threads", domain: "threads.net", category: "工作", subcategory: "效率系统", summary: "用三个结果代替二十个任务，让精力跟着优先级走。", readTime: 6, url: "https://www.threads.net", accent: "ink", glyph: "✦", savedAt: "昨天 22:18" },
@@ -129,6 +134,8 @@ export default function Home() {
   const [importText, setImportText] = useState("");
   const [importSource, setImportSource] = useState("iMessage");
   const [importProgress, setImportProgress] = useState<{ done: number; total: number; saved: number } | null>(null);
+  const [installPrompt, setInstallPrompt] = useState<InstallPromptEvent | null>(null);
+  const [installed, setInstalled] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -176,6 +183,22 @@ export default function Home() {
     window.addEventListener("message", receiveBrowserImport);
     return () => window.removeEventListener("message", receiveBrowserImport);
   }, []);
+  useEffect(() => {
+    if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => undefined);
+    const standalone = window.matchMedia("(display-mode: standalone)").matches || (navigator as Navigator & { standalone?: boolean }).standalone;
+    setInstalled(Boolean(standalone));
+    const capturePrompt = (event: Event) => {
+      event.preventDefault();
+      setInstallPrompt(event as InstallPromptEvent);
+    };
+    const markInstalled = () => { setInstalled(true); setInstallPrompt(null); };
+    window.addEventListener("beforeinstallprompt", capturePrompt);
+    window.addEventListener("appinstalled", markInstalled);
+    return () => {
+      window.removeEventListener("beforeinstallprompt", capturePrompt);
+      window.removeEventListener("appinstalled", markInstalled);
+    };
+  }, []);
   useEffect(() => endRef.current?.scrollIntoView({ behavior: "smooth" }), [messages]);
 
   const categories = useMemo(() => ["全部", ...Array.from(new Set([...availableCategories, ...items.map(i => i.category)]))], [availableCategories, items]);
@@ -206,6 +229,18 @@ export default function Home() {
     if (authenticated) return true;
     signIn();
     return false;
+  }
+
+  async function installApp() {
+    if (installed) return;
+    if (installPrompt) {
+      await installPrompt.prompt();
+      const choice = await installPrompt.userChoice;
+      if (choice.outcome === "accepted") setInstalled(true);
+      setInstallPrompt(null);
+      return;
+    }
+    window.alert("iPhone：点击 Safari 底部分享按钮，再选择“添加到主屏幕”。\nAndroid：打开浏览器菜单，选择“安装应用”或“添加到主屏幕”。");
   }
 
   async function renameSubcategory(item: Item) {
@@ -441,12 +476,13 @@ export default function Home() {
         <div className="side-section"><p>分类</p>{categories.slice(1).map(cat => <button key={cat} onClick={() => { setCategory(cat); setTab("library"); }}><i className={`dot ${categoryMap[cat]?.accent || "coral"}`} />{cat}<em>{items.filter(i => i.category === cat).length}</em></button>)}</div>
         <button className="iphone-entry import-entry" onClick={() => authenticated ? setImportOpen(true) : signIn()}><span>⇩</span><p>批量导入收藏<small>{authenticated ? "聊天记录 · 小红书 · YouTube" : "登录后使用"}</small></p><b>→</b></button>
         <button className="iphone-entry" onClick={() => authenticated ? setSetup(true) : signIn()}><span>⌁</span><p>添加到 iPhone 分享<small>{authenticated ? "用快捷指令一键收藏" : "登录后使用"}</small></p><b>→</b></button>
+        <button className="iphone-entry app-install" onClick={installApp}><span>▣</span><p>{installed ? "Keepsy App 已安装" : "安装 Keepsy App"}<small>{installed ? "可从手机桌面直接打开" : "iPhone · Android · 电脑"}</small></p><b>{installed ? "✓" : "↓"}</b></button>
         <div className="weekly"><span>本周回顾</span><strong>{items.length}</strong><p>条灵感已同步到云端</p><div><i /></div></div>
-        <div className="profile"><span>{authenticated ? (viewer?.displayName?.[0] || "Y") : "K"}</span><p>{authenticated ? (viewer?.displayName || "我的 Keepsy") : "演示模式"}<small>{authenticated ? "私人内容仅自己可见" : "登录创建私人收藏库"}</small></p>{authenticated ? <a href="/signout-with-chatgpt?return_to=%2F">退出</a> : <button onClick={signIn}>登录</button>}</div>
+        <div className="profile"><span>{authenticated ? (viewer?.displayName?.[0] || "Y") : "K"}</span><p>{authenticated ? (viewer?.displayName || "我的 Keepsy") : "公开体验"}<small>{authenticated ? "私人内容仅自己可见" : "免费注册，建立独立收藏库"}</small></p>{authenticated ? <a href="/signout-with-chatgpt?return_to=%2F">退出</a> : <button onClick={signIn}>注册 / 登录</button>}</div>
       </aside>
 
       <section className="workspace">
-        <header className="topbar"><button className="mobile-brand" onClick={() => setTab("inbox")}>拾</button><div><p>{tab === "inbox" ? "收件箱" : "内容库"}</p><span>{authenticated ? (tab === "inbox" ? "有什么值得留下的？" : `${filtered.length} 条收藏，慢慢看`) : "公开演示 · 不显示任何用户的私人收藏"}</span></div>{!authenticated && ready && <button className="signin-button" onClick={signIn}>登录使用</button>}<button className="round" onClick={() => setTab("library")} aria-label="搜索">⌕</button></header>
+        <header className="topbar"><button className="mobile-brand" onClick={() => setTab("inbox")}>拾</button><div><p>{tab === "inbox" ? "收件箱" : "内容库"}</p><span>{authenticated ? (tab === "inbox" ? "有什么值得留下的？" : `${filtered.length} 条收藏，慢慢看`) : "任何人可浏览演示 · 注册后拥有独立私人收藏库"}</span></div>{!installed && <button className="install-button" onClick={installApp}>安装 App</button>}{!authenticated && ready && <button className="signin-button" onClick={signIn}>免费注册 / 登录</button>}<button className="round" onClick={() => setTab("library")} aria-label="搜索">⌕</button></header>
 
         {tab === "inbox" ? (
           <div className="chat-view">
