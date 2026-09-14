@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { getSupabaseBrowserClient } from "../lib/supabase-browser";
 
 type Item = {
   id: number;
@@ -138,6 +139,13 @@ export default function Home() {
   const [installed, setInstalled] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
 
+  async function apiFetch(input: RequestInfo | URL, init: RequestInit = {}) {
+    const { data } = await getSupabaseBrowserClient().auth.getSession();
+    const headers = new Headers(init.headers);
+    if (data.session?.access_token) headers.set("Authorization", `Bearer ${data.session.access_token}`);
+    return fetch(input, { ...init, headers });
+  }
+
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get("view") === "library") setTab("library");
@@ -150,14 +158,14 @@ export default function Home() {
       setReady(true);
       return;
     }
-    fetch("/api/status").then(r => r.json()).then(async status => {
+    apiFetch("/api/status").then(r => r.json()).then(async status => {
       setAuthenticated(Boolean(status.authenticated));
       setViewer(status.user || null);
       if (!status.authenticated) {
         setMessages([{ text: "欢迎体验 Keepsy。这里展示的是示范内容；登录后即可建立完全独立的私人收藏库。" }]);
         return;
       }
-      const [itemsResponse, categoriesResponse] = await Promise.all([fetch("/api/items"), fetch("/api/categories")]);
+      const [itemsResponse, categoriesResponse] = await Promise.all([apiFetch("/api/items"), apiFetch("/api/categories")]);
       if (!itemsResponse.ok || !categoriesResponse.ok) throw new Error("私人资料库暂时无法读取");
       const data = await itemsResponse.json();
       const categoryData = await categoriesResponse.json();
@@ -199,7 +207,10 @@ export default function Home() {
       window.removeEventListener("appinstalled", markInstalled);
     };
   }, []);
-  useEffect(() => endRef.current?.scrollIntoView({ behavior: "smooth" }), [messages]);
+  useEffect(() => {
+    // Never return the browser's scroll result as a React effect cleanup.
+    endRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages]);
 
   const categories = useMemo(() => ["全部", ...Array.from(new Set([...availableCategories, ...items.map(i => i.category)]))], [availableCategories, items]);
   const filtered = useMemo(() => items.filter(item => {
@@ -222,7 +233,7 @@ export default function Home() {
   }, [filtered]);
 
   function signIn() {
-    window.location.href = `/signin-with-chatgpt?return_to=${encodeURIComponent(window.location.pathname + window.location.search)}`;
+    window.location.href = "/auth";
   }
 
   function requireSignIn() {
@@ -251,7 +262,7 @@ export default function Home() {
       window.alert("小类名称最多 40 个字。");
       return;
     }
-    const response = await fetch("/api/items", {
+    const response = await apiFetch("/api/items", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id: item.id, subcategory: next }),
@@ -270,7 +281,7 @@ export default function Home() {
     const name = window.prompt("新增一个大类名称")?.trim();
     if (!name) return;
     if (name.length > 30) return window.alert("大类名称最多 30 个字。");
-    const response = await fetch("/api/categories", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) });
+    const response = await apiFetch("/api/categories", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) });
     const data = await response.json();
     if (!response.ok) return window.alert(data.error || "新增失败，请稍后再试。");
     setAvailableCategories(old => Array.from(new Set([...old, name])));
@@ -286,7 +297,7 @@ export default function Home() {
     if (!window.confirm(warning)) return;
     setDeletingCategory(name);
     try {
-      const response = await fetch("/api/categories", {
+      const response = await apiFetch("/api/categories", {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name }),
@@ -308,7 +319,7 @@ export default function Home() {
     if (!requireSignIn()) return;
     const next = window.prompt(`修改大类\n现有类别：${availableCategories.join("、")}\n也可以直接输入新类别`, item.category)?.trim();
     if (!next || next === item.category) return;
-    const response = await fetch("/api/items", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: item.id, category: next }) });
+    const response = await apiFetch("/api/items", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: item.id, category: next }) });
     const data = await response.json();
     if (!response.ok) return window.alert(data.error || "修改失败，请稍后再试。");
     setAvailableCategories(old => Array.from(new Set([...old, next])));
@@ -320,7 +331,7 @@ export default function Home() {
     if (!requireSignIn()) return;
     const next = window.prompt("修改标题", item.title)?.trim();
     if (!next || next === item.title) return;
-    const response = await fetch("/api/items", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: item.id, title: next }) });
+    const response = await apiFetch("/api/items", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: item.id, title: next }) });
     const data = await response.json();
     if (!response.ok) return window.alert(data.error || "修改失败，请稍后再试。");
     setItems(old => old.map(saved => saved.id === item.id ? { ...saved, title: next } : saved));
@@ -331,7 +342,7 @@ export default function Home() {
     if (!requireSignIn()) return;
     setRefreshingId(item.id);
     try {
-      const response = await fetch("/api/items", {
+      const response = await apiFetch("/api/items", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ url: item.url, refresh: true }),
@@ -354,7 +365,7 @@ export default function Home() {
     const nextRead = !item.read;
     setUpdatingId(item.id);
     try {
-      const response = await fetch("/api/items", {
+      const response = await apiFetch("/api/items", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id: item.id, read: nextRead }),
@@ -375,7 +386,7 @@ export default function Home() {
     if (!window.confirm(`确定删除「${item.title}」吗？\n删除后无法恢复。`)) return;
     setDeletingId(item.id);
     try {
-      const response = await fetch("/api/items", {
+      const response = await apiFetch("/api/items", {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id: item.id }),
@@ -411,7 +422,7 @@ export default function Home() {
     let saved = 0;
     for (let index = 0; index < urls.length; index++) {
       try {
-        const response = await fetch("/api/items", {
+        const response = await apiFetch("/api/items", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ url: urls[index], note: `批量导入自 ${importSource}` }),
@@ -443,7 +454,7 @@ export default function Home() {
       setMessages(m => [...m, { text: "正在阅读网页、生成摘要并同步到云端…" }]);
       try {
         const note = value.replace(urlMatch[0], "").replace(/收藏|帮我|这个|一下/g, "").trim();
-        const response = await fetch("/api/items", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url: urlMatch[0], note }) });
+        const response = await apiFetch("/api/items", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url: urlMatch[0], note }) });
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || "收藏失败");
         const spec = categoryMap[data.item.category] || categoryMap.生活;
@@ -456,7 +467,7 @@ export default function Home() {
       const big = moveMatch[1] || "生活";
       const small = moveMatch[2] || "自定义";
       setItems(old => old.map((it, index) => index === 0 ? { ...it, category: big, subcategory: small } : it));
-      fetch("/api/items", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: items[0].id, category: big, subcategory: small }) });
+      apiFetch("/api/items", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: items[0].id, category: big, subcategory: small }) });
       window.setTimeout(() => setMessages(m => [...m, { text: `已调整 ✓\n最近一条收藏现在属于「${big} → ${small}」。` }]), 350);
     } else {
       setQuery(value.replace(/给我看看|找一下|我想看|的内容|最近/g, "").trim());
@@ -478,7 +489,7 @@ export default function Home() {
         <button className="iphone-entry" onClick={() => authenticated ? setSetup(true) : signIn()}><span>⌁</span><p>添加到 iPhone 分享<small>{authenticated ? "用快捷指令一键收藏" : "登录后使用"}</small></p><b>→</b></button>
         <button className="iphone-entry app-install" onClick={installApp}><span>▣</span><p>{installed ? "Keepsy App 已安装" : "安装 Keepsy App"}<small>{installed ? "可从手机桌面直接打开" : "iPhone · Android · 电脑"}</small></p><b>{installed ? "✓" : "↓"}</b></button>
         <div className="weekly"><span>本周回顾</span><strong>{items.length}</strong><p>条灵感已同步到云端</p><div><i /></div></div>
-        <div className="profile"><span>{authenticated ? (viewer?.displayName?.[0] || "Y") : "K"}</span><p>{authenticated ? (viewer?.displayName || "我的 Keepsy") : "公开体验"}<small>{authenticated ? "私人内容仅自己可见" : "免费注册，建立独立收藏库"}</small></p>{authenticated ? <a href="/signout-with-chatgpt?return_to=%2F">退出</a> : <button onClick={signIn}>注册 / 登录</button>}</div>
+        <div className="profile"><span>{authenticated ? (viewer?.displayName?.[0] || "Y") : "K"}</span><p>{authenticated ? (viewer?.displayName || "我的 Keepsy") : "公开体验"}<small>{authenticated ? "私人内容仅自己可见" : "免费注册，建立独立收藏库"}</small></p>{authenticated ? <a href="/auth?mode=signout">退出</a> : <button onClick={signIn}>注册 / 登录</button>}</div>
       </aside>
 
       <section className="workspace">

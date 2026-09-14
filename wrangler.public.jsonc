@@ -1,0 +1,13 @@
+{
+  "name": "keepsy",
+  "account_id": "e8b6fd81ec8d6af1b52f59a267e82cd8",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-05-15",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "assets": { "binding": "ASSETS" },
+  "vars": {
+    "NEXT_PUBLIC_SUPABASE_URL": "https://jubtievcmfmtrzzrjumf.supabase.co",
+    "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY": "sb_publishable_PiUViy95ZOoiU0GrYuD-Xg_3VDH-Yy8"
+  }
+}

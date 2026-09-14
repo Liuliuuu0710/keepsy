@@ -1,13 +1,16 @@
-import { and, desc, eq } from "drizzle-orm";
-import { getDb } from "../../../db";
-import { categoryDefinitions, categoryExclusions, savedItems } from "../../../db/schema";
-import { getChatGPTUser } from "../../chatgpt-auth";
+import { getSupabaseRequest } from "../../../lib/supabase-server";
 
 const CATEGORIES = ["工作", "学习", "生活", "健康", "美妆", "学术", "心理"];
 
-async function ownerEmail() {
-  const user = await getChatGPTUser();
-  return user?.email || null;
+type SupabaseContext = NonNullable<Awaited<ReturnType<typeof getSupabaseRequest>>>;
+
+function itemFromDb(item: Record<string, unknown>) {
+  return {
+    id: item.id, url: item.url, title: item.title, source: item.source, domain: item.domain,
+    category: item.category, subcategory: item.subcategory, summary: item.summary, content: item.content,
+    imageUrl: item.image_url, readTime: item.read_time, read: item.read, aiProcessed: item.ai_processed,
+    createdAt: item.created_at,
+  };
 }
 
 function sourceFor(domain: string) {
@@ -32,11 +35,14 @@ function fallbackCategory(text: string, categories: string[]) {
   return { category: match?.[0] || (categories.includes("生活") ? "生活" : categories[0]), subcategory: match?.[2] || "待整理" };
 }
 
-async function availableCategories(email: string) {
-  const custom = await getDb().select().from(categoryDefinitions).where(eq(categoryDefinitions.ownerEmail, email));
-  const excluded = await getDb().select().from(categoryExclusions).where(eq(categoryExclusions.ownerEmail, email));
-  const excludedNames = new Set(excluded.map(item => item.name));
-  return [...CATEGORIES, ...custom.map(item => item.name).filter(name => !CATEGORIES.includes(name))].filter(name => !excludedNames.has(name));
+async function availableCategories(context: SupabaseContext) {
+  const [{ data: custom, error: customError }, { data: excluded, error: excludedError }] = await Promise.all([
+    context.supabase.from("category_definitions").select("name"),
+    context.supabase.from("category_exclusions").select("name"),
+  ]);
+  if (customError || excludedError) throw customError || excludedError;
+  const excludedNames = new Set((excluded || []).map(item => item.name));
+  return [...CATEGORIES, ...(custom || []).map(item => item.name).filter(name => !CATEGORIES.includes(name))].filter(name => !excludedNames.has(name));
 }
 
 function safeUrl(raw: string) {
@@ -239,64 +245,48 @@ ${isLongKnowledge ? `- 这是知识长文，summary 必须输出层级分明的�
   try { return { ...JSON.parse(raw), aiProcessed: true }; } catch { return { ...fallback, summary: input.description || "内容已保存，等待稍后阅读。", aiProcessed: false }; }
 }
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
-    const email = await ownerEmail();
-    if (!email) return Response.json({ error: "请先登录后查看私人收藏" }, { status: 401 });
-    const items = await getDb().select().from(savedItems).where(eq(savedItems.ownerEmail, email)).orderBy(desc(savedItems.createdAt), desc(savedItems.id)).limit(250);
-    const pollutedIndex = items.findIndex(item => /__INLINE_SCRIPT__|localStorage\.getItem|document\.getElementById|regeneratorRuntime|WeixinJSBridge|function\s*\(/i.test(item.content));
-    if (pollutedIndex >= 0) {
-      const old = items[pollutedIndex];
-      try {
-        const url = safeUrl(old.url);
-        const page = await extractPage(url);
-        const categories = await availableCategories(email);
-        const ai = await analyze({ ...page, domain: url.hostname }, categories);
-        const [repaired] = await getDb().update(savedItems).set({
-          title: page.title,
-          category: ai.category,
-          subcategory: ai.subcategory,
-          summary: ai.summary,
-          content: page.content,
-          imageUrl: page.imageUrl || null,
-          readTime: Math.max(1, Math.ceil(page.content.length / 600)),
-          aiProcessed: ai.aiProcessed,
-        }).where(and(eq(savedItems.id, old.id), eq(savedItems.ownerEmail, email))).returning();
-        if (repaired) items[pollutedIndex] = repaired;
-      } catch { /* return the safely filtered client view and retry on a future load */ }
-    }
-    return Response.json({ items });
+    const context = await getSupabaseRequest(request);
+    if (!context) return Response.json({ error: "请先登录后查看私人收藏" }, { status: 401 });
+    const { data, error } = await context.supabase.from("saved_items").select("*").order("created_at", { ascending: false }).limit(250);
+    if (error) throw error;
+    return Response.json({ items: (data || []).map(itemFromDb) });
   } catch (error) { return Response.json({ error: error instanceof Error ? error.message : "读取失败" }, { status: 500 }); }
 }
 
 export async function POST(request: Request) {
   try {
-    const email = await ownerEmail();
-    if (!email) return Response.json({ error: "请先登录后再收藏内容" }, { status: 401 });
+    const context = await getSupabaseRequest(request);
+    if (!context) return Response.json({ error: "请先登录后再收藏内容" }, { status: 401 });
     const payload = await request.json() as { url?: string; note?: string; refresh?: boolean };
     const url = safeUrl(payload.url || "");
-    const existing = await getDb().select().from(savedItems).where(and(eq(savedItems.ownerEmail, email), eq(savedItems.url, url.toString()))).limit(1);
+    const { data: existingData, error: existingError } = await context.supabase.from("saved_items").select("*").eq("url", url.toString()).limit(1);
+    if (existingError) throw existingError;
+    const existing = existingData || [];
     const repairExisting = existing[0] && /__INLINE_SCRIPT__|document\.getElementById|window\.__|function\s*\(/i.test(existing[0].content);
-    if (existing[0] && !repairExisting && !payload.refresh) return Response.json({ item: existing[0], duplicate: true });
+    if (existing[0] && !repairExisting && !payload.refresh) return Response.json({ item: itemFromDb(existing[0]), duplicate: true });
     let page = { title: url.hostname, description: payload.note || "", content: "", imageUrl: "" };
     try { page = await extractPage(url); } catch { /* keep a useful bookmark even when a platform blocks extraction */ }
     if (payload.note?.trim()) page.description = `${payload.note.trim()} ${page.description}`.trim();
-    const categories = await availableCategories(email);
+    const categories = await availableCategories(context);
     const ai = await analyze({ ...page, domain: url.hostname }, categories);
-    const values = { title: page.title, source: sourceFor(url.hostname), domain: url.hostname.replace(/^www\./, ""), category: ai.category, subcategory: ai.subcategory, summary: ai.summary, content: page.content, imageUrl: page.imageUrl || null, readTime: Math.max(1, Math.ceil(page.content.length / 600)), aiProcessed: ai.aiProcessed };
+    const values = { title: page.title, source: sourceFor(url.hostname), domain: url.hostname.replace(/^www\./, ""), category: ai.category, subcategory: ai.subcategory, summary: ai.summary, content: page.content, image_url: page.imageUrl || null, read_time: Math.max(1, Math.ceil(page.content.length / 600)), ai_processed: ai.aiProcessed };
     if (existing[0]) {
-      const [item] = await getDb().update(savedItems).set(values).where(and(eq(savedItems.id, existing[0].id), eq(savedItems.ownerEmail, email))).returning();
-      return Response.json({ item, duplicate: false, repaired: true });
+      const { data, error } = await context.supabase.from("saved_items").update(values).eq("id", existing[0].id).select().single();
+      if (error) throw error;
+      return Response.json({ item: itemFromDb(data), duplicate: false, repaired: true });
     }
-    const [item] = await getDb().insert(savedItems).values({ ownerEmail: email, url: url.toString(), ...values }).returning();
-    return Response.json({ item }, { status: 201 });
+    const { data, error } = await context.supabase.from("saved_items").insert({ user_id: context.user.id, url: url.toString(), ...values }).select().single();
+    if (error) throw error;
+    return Response.json({ item: itemFromDb(data) }, { status: 201 });
   } catch (error) { return Response.json({ error: error instanceof Error ? error.message : "收藏失败" }, { status: 400 }); }
 }
 
 export async function PATCH(request: Request) {
   try {
-    const email = await ownerEmail();
-    if (!email) return Response.json({ error: "请先登录后再编辑收藏" }, { status: 401 });
+    const context = await getSupabaseRequest(request);
+    if (!context) return Response.json({ error: "请先登录后再编辑收藏" }, { status: 401 });
     const body = await request.json() as { id?: number; title?: string; category?: string; subcategory?: string; read?: boolean };
     if (!body.id) return Response.json({ error: "缺少收藏编号" }, { status: 400 });
     const update: { title?: string; category?: string; subcategory?: string; read?: boolean } = {};
@@ -305,24 +295,24 @@ export async function PATCH(request: Request) {
     if (body.subcategory) update.subcategory = body.subcategory.slice(0, 40);
     if (typeof body.read === "boolean") update.read = body.read;
     if (update.category && !CATEGORIES.includes(update.category)) {
-      await getDb().delete(categoryExclusions).where(and(eq(categoryExclusions.ownerEmail, email), eq(categoryExclusions.name, update.category)));
-      const exists = await getDb().select().from(categoryDefinitions).where(and(eq(categoryDefinitions.ownerEmail, email), eq(categoryDefinitions.name, update.category))).limit(1);
-      if (!exists[0]) await getDb().insert(categoryDefinitions).values({ ownerEmail: email, name: update.category });
+      await context.supabase.from("category_exclusions").delete().eq("name", update.category);
+      const { error } = await context.supabase.from("category_definitions").upsert({ user_id: context.user.id, name: update.category }, { onConflict: "user_id,name" });
+      if (error) throw error;
     }
-    const [item] = await getDb().update(savedItems).set(update).where(and(eq(savedItems.id, body.id), eq(savedItems.ownerEmail, email))).returning();
-    return Response.json({ item });
+    const { data, error } = await context.supabase.from("saved_items").update(update).eq("id", body.id).select().single();
+    if (error) throw error;
+    return Response.json({ item: itemFromDb(data) });
   } catch (error) { return Response.json({ error: error instanceof Error ? error.message : "更新失败" }, { status: 400 }); }
 }
 
 export async function DELETE(request: Request) {
   try {
-    const email = await ownerEmail();
-    if (!email) return Response.json({ error: "请先登录后再删除收藏" }, { status: 401 });
+    const context = await getSupabaseRequest(request);
+    if (!context) return Response.json({ error: "请先登录后再删除收藏" }, { status: 401 });
     const body = await request.json() as { id?: number };
     if (!body.id) return Response.json({ error: "缺少收藏编号" }, { status: 400 });
-    const [item] = await getDb().delete(savedItems)
-      .where(and(eq(savedItems.id, body.id), eq(savedItems.ownerEmail, email)))
-      .returning();
+    const { data: item, error } = await context.supabase.from("saved_items").delete().eq("id", body.id).select().single();
+    if (error) throw error;
     if (!item) return Response.json({ error: "没有找到这条收藏" }, { status: 404 });
     return Response.json({ deleted: true, id: item.id });
   } catch (error) {

@@ -4,7 +4,7 @@
 
 线上版本：<https://shiji-private-inbox.y11iu66666.chatgpt.site>
 
-> 当前站点为私人部署。仓库不会包含 API Key、登录 Cookie 或用户收藏数据。
+> 正在迁移至独立 Cloudflare + Supabase 部署，新地址尚未验证上线。访客仅浏览示范内容，登录用户使用私人收藏库。部署步骤和待验证项目见 [DEPLOY-CLOUDFLARE.md](./DEPLOY-CLOUDFLARE.md)。仓库不包含私密 API Key、登录 Cookie 或用户收藏数据。
 
 ## 主要功能
 
@@ -19,7 +19,7 @@
 - 批量导入：支持粘贴聊天记录或上传 TXT、CSV、JSON，自动提取和去重链接。
 - iPhone 分享入口：可通过快捷指令把其他 App 的链接送入拾集。
 - 浏览器助手：扫描当前收藏页，适配小红书、X、YouTube、Medium、Substack，并提供通用网页模式。
-- 云端同步：收藏、分类和阅读状态持久保存在 Cloudflare D1，并按登录用户隔离。
+- 云端同步：新版本使用 Supabase 持久保存收藏、分类和阅读状态，使用登录校验和 RLS 按用户隔离；原 D1 收藏尚未迁移。
 
 ## 产品流程
 

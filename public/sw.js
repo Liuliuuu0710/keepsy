@@ -1,20 +1,18 @@
-const CACHE = "keepsy-shell-v1";
-const SHELL = ["/", "/favicon.svg", "/manifest.webmanifest"];
+const CACHE = "keepsy-static-v2";
+const SHELL = ["/favicon.svg", "/manifest.webmanifest"];
 
 self.addEventListener("install", event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(SHELL)).then(() => self.skipWaiting()));
 });
 
 self.addEventListener("activate", event => {
-  event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(key => key !== CACHE).map(key => caches.delete(key)))).then(() => self.clients.claim()));
+  event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(key => key.startsWith("keepsy-") && key !== CACHE).map(key => caches.delete(key)))).then(() => self.clients.claim()));
 });
 
 self.addEventListener("fetch", event => {
   const request = event.request;
   const url = new URL(request.url);
-  if (request.method !== "GET" || url.origin !== self.location.origin || url.pathname.startsWith("/api/") || url.pathname.startsWith("/signin-") || url.pathname.startsWith("/signout-")) return;
-  event.respondWith(fetch(request).then(response => {
-    if (response.ok && request.mode === "navigate") caches.open(CACHE).then(cache => cache.put(request, response.clone()));
-    return response;
-  }).catch(() => caches.match(request).then(match => match || caches.match("/"))));
+  // Never store authenticated pages, RSC responses, or API data on shared devices.
+  if (request.method !== "GET" || url.origin !== self.location.origin || !SHELL.includes(url.pathname) || url.search) return;
+  event.respondWith(fetch(request).catch(async () => (await caches.match(request)) || Response.error()));
 });
