@@ -8,6 +8,7 @@
   "scripts": {
     "dev": "vinext dev",
     "build": "vinext build",
+    "postbuild": "node scripts/stage-sites-metadata.mjs",
     "start": "vinext start",
     "cloudflare:login": "wrangler login",
     "deploy": "npm run build && wrangler deploy --config dist/server/wrangler.json",
