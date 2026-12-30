@@ -114,3 +114,28 @@ button { color:inherit; }
 }
 
 .auth-page{min-height:100vh;display:grid;place-items:center;padding:24px;background:radial-gradient(circle at 50% 8%,#fff9ef 0,var(--paper) 58%)}.auth-card{width:min(460px,100%);padding:42px;background:#faf8f1;border:1px solid var(--line);border-radius:24px;box-shadow:0 24px 80px rgba(43,36,27,.12)}.auth-brand{display:flex;align-items:center;gap:10px;color:var(--ink);text-decoration:none;margin-bottom:32px}.auth-brand span{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;background:var(--orange);color:white;font:20px Georgia}.auth-brand b{font:700 20px Georgia}.auth-card h1{margin:12px 0;font:700 32px/1.25 Georgia,"Noto Serif TC",serif}.auth-intro{margin:0 0 24px;color:var(--muted);font-size:14px;line-height:1.7}.auth-tabs{display:grid;grid-template-columns:1fr 1fr;margin-bottom:20px;padding:4px;background:#eee9de;border-radius:22px}.auth-tabs button{border:0;border-radius:18px;padding:10px;background:transparent;font-size:13px;cursor:pointer}.auth-tabs button.active{background:var(--ink);color:white}.auth-card form{display:grid;gap:15px}.auth-card form label{display:grid;gap:7px;font-size:13px;font-weight:700}.auth-card form input{width:100%;padding:13px 14px;border:1px solid var(--line);border-radius:12px;background:white;outline:none;font-size:16px}.auth-card form input:focus{border-color:var(--orange);box-shadow:0 0 0 3px rgba(232,100,53,.1)}.auth-card form>button{margin-top:4px;padding:13px;border:0;border-radius:22px;background:var(--orange);color:white;font-size:14px;font-weight:700;cursor:pointer}.auth-card form>button:disabled{opacity:.6}.auth-message{padding:12px 14px;border-radius:12px;background:#eee9de;font-size:13px;line-height:1.55}.auth-card>small{display:block;margin-top:18px;text-align:center;color:var(--muted);font-size:12px;line-height:1.5}
+
+/* Revisit the library */
+.recall { margin:0 0 24px; padding:18px; border:1px solid var(--line); border-radius:20px; background:#fbf9f3; font-size:14px; }
+.recall button { text-align:left; cursor:pointer; overflow-wrap:anywhere; }
+.recall button:hover { color:#a43e16; }
+.recall-tabs,.recall-topics { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+.recall-tabs button,.recall-topics button,.recall-ask { padding:7px 12px; border-radius:20px; font-size:13px; }
+.recall-tabs button:last-child:not([aria-pressed]) { margin-left:auto; color:#99401f; }
+.recall button[aria-pressed=true],.recall .recall-ask { background:var(--ink); color:white; }
+.recall-ask:disabled { opacity:.6; }
+.recall-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; margin-top:14px; }
+.recall-grid button { padding:12px; background:var(--paper); border-radius:12px; line-height:1.55; }
+.recall small,.recall p { display:block; color:#696457; font-size:12px; line-height:1.65; margin:8px 0; }
+.recall-grid small { color:#99401f; margin:0 0 4px; }
+.recall-list { max-height:320px; overflow:auto; }
+.recall-list button { display:block; width:100%; border-top:1px solid var(--line); margin-top:12px; padding-top:12px; }
+.recall input { width:100%; margin-top:14px; padding:12px 15px; border:1px solid var(--line); border-radius:12px; background:white; font-size:16px; }
+.recall .recall-answer { white-space:pre-wrap; overflow-wrap:anywhere; font-size:14px; color:var(--ink); }
+.reader .recall { margin-top:18px; }
+@media(max-width:700px) {
+ .recall { padding:12px; }
+ .recall-grid { grid-template-columns:1fr; gap:6px; }
+ .recall-grid button { padding:8px 12px; }
+ .recall-tabs button { font-size:12px; padding:6px 7px; }
+}
